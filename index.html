@@ -14,7 +14,7 @@
     <!-- Subtle Screen Vignette for Mute-Friendly Alerts -->
     <div id="alertVignette"></div>
 
-    <!-- Death Area Alert Banner (Shown briefly when a Survivor is eliminated) -->
+    <!-- Death Area Alert Banner -->
     <div id="deathBanner" class="death-banner hidden">
       <span id="deathBannerText">ELIMINATION: RAJWADA</span>
     </div>
@@ -37,24 +37,109 @@
       </div>
     </header>
 
-    <!-- Start / Mode Selection Screen -->
+    <!-- Start / Hub Screen -->
     <section id="startScreen" class="overlay">
-      <div class="panel">
-        <p class="eyebrow">INDORE · ~5 KM TACTICAL RADIUS</p>
+      <!-- Clean Top Navigation Bar -->
+      <nav class="hub-bar">
+        <button id="profileBtn" class="profile-pill" title="Switch Local Profile">
+          <span class="avatar-dot" id="avatarDot">G</span>
+          <span id="profileName">Guest</span>
+        </button>
+
+        <div class="hub-actions">
+          <button id="tasksBtn" class="icon-btn" title="Daily Tasks" aria-label="Daily Tasks">✓</button>
+          <button id="settingsBtn" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
+        </div>
+      </nav>
+
+      <!-- Center Stage -->
+      <div class="panel hero-panel">
+        <p class="eyebrow">INDORE · ~5 KM TACTICAL MAP</p>
         <h1 class="title">THE <span>HUNT</span></h1>
         <p class="subtitle">
           One hidden Traitor. Watch for the nervous heartbeat ring and marked death zones.
-          Strike the wrong Survivor and you're eliminated.
+          Wrong strike eliminates you.
         </p>
 
         <div class="mode-actions">
-          <button id="soloModeBtn" class="btn btn-primary">SOLO LEVELS</button>
+          <button id="soloModeBtn" class="btn btn-primary">
+            SOLO LEVELS
+            <span id="continueBadge" class="btn-sub">LVL 1</span>
+          </button>
           <button id="friendsModeBtn" class="btn btn-secondary">PLAY WITH FRIENDS</button>
         </div>
 
         <div class="quick-legend">
           <span><strong>Desktop:</strong> WASD / Arrows · Space Strike · M Manipulate · F Fake Survivor</span>
           <span><strong>Mobile:</strong> Touch Joystick · Action Buttons</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Local Profile Modal (Offline, Isolated, Optional 4-Digit PIN) -->
+    <section id="profileScreen" class="overlay hidden">
+      <div class="panel">
+        <p class="eyebrow">OFFLINE LOCAL PROFILES · ISOLATED</p>
+        <h2 class="panel-title">Player Profile</h2>
+
+        <div id="savedProfilesList" class="task-list"></div>
+
+        <div class="form-grid" style="grid-template-columns: 1fr;">
+          <label class="field">
+            <span>New Profile Name (min 2 chars, no empty spaces)</span>
+            <input type="text" id="newProfileName" class="text-input" maxlength="16" placeholder="e.g. Raj" />
+          </label>
+          <label class="field">
+            <span>Optional 4-Digit PIN (digits only)</span>
+            <input type="password" id="newProfilePin" class="text-input" maxlength="4" inputmode="numeric" placeholder="Optional" />
+          </label>
+        </div>
+
+        <p id="profileError" class="error-text hidden"></p>
+
+        <div class="mode-actions">
+          <button id="createProfileBtn" class="btn btn-primary">CREATE & USE</button>
+          <button id="closeProfileBtn" class="btn btn-ghost">CONTINUE AS GUEST</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Daily Tasks Modal -->
+    <section id="tasksScreen" class="overlay hidden">
+      <div class="panel">
+        <p class="eyebrow">DAILY RESET · 24H</p>
+        <h2 class="panel-title">Daily Tasks</h2>
+        <div id="tasksList" class="task-list"></div>
+        <button id="closeTasksBtn" class="btn btn-secondary">CLOSE</button>
+      </div>
+    </section>
+
+    <!-- Settings Modal -->
+    <section id="settingsScreen" class="overlay hidden">
+      <div class="panel">
+        <p class="eyebrow">PREFERENCES</p>
+        <h2 class="panel-title">Settings</h2>
+
+        <label class="toggle-row">
+          <span>Sound Effects (Web Audio)</span>
+          <input type="checkbox" id="optSound" />
+        </label>
+        <label class="toggle-row">
+          <span>Mobile Haptic Vibration</span>
+          <input type="checkbox" id="optVibrate" checked />
+        </label>
+        <label class="toggle-row">
+          <span>High-Contrast Heartbeat Rings</span>
+          <input type="checkbox" id="optContrast" />
+        </label>
+        <label class="toggle-row">
+          <span>Force On-Screen Touch Controls</span>
+          <input type="checkbox" id="optForceTouch" />
+        </label>
+
+        <div class="mode-actions">
+          <button id="resetDataBtn" class="btn btn-ghost">RESET ACTIVE PROFILE</button>
+          <button id="closeSettingsBtn" class="btn btn-secondary">SAVE & CLOSE</button>
         </div>
       </div>
     </section>
@@ -153,7 +238,7 @@
       </div>
     </section>
 
-    <!-- Mobile Touch Controls (Shown automatically on touch/small screens during gameplay) -->
+    <!-- Mobile Touch Controls -->
     <div id="touchControls" class="hidden">
       <div id="joystickZone">
         <div id="joystickBase">
@@ -168,6 +253,7 @@
     </div>
   </div>
 
+  <script src="storage.js"></script>
   <script src="game.js"></script>
 </body>
 </html>
