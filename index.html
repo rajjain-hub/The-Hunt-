@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>THE HUNT — Indore Tactical Deduction</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Main Tactical Canvas -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Subtle Screen Vignette for Mute-Friendly Alerts -->
+    <div id="alertVignette"></div>
+
+    <!-- Death Area Alert Banner (Shown briefly when a Survivor is eliminated) -->
+    <div id="deathBanner" class="death-banner hidden">
+      <span id="deathBannerText">ELIMINATION: RAJWADA</span>
+    </div>
+
+    <!-- Top HUD (Visible during active match) -->
+    <header id="hud" class="hidden">
+      <div class="hud-group">
+        <div class="hud-badge" id="modeBadge">LVL 1</div>
+        <div class="hud-badge" id="zoneBadge">RAJWADA</div>
+      </div>
+
+      <div class="hud-center">
+        <div class="hud-timer" id="timerDisplay">01:30</div>
+        <div class="hud-sub" id="aliveDisplay">5 ALIVE</div>
+      </div>
+
+      <div class="hud-group">
+        <button id="muteBtn" class="icon-btn" title="Toggle Sound" aria-label="Toggle Sound">🔇</button>
+        <button id="pauseBtn" class="icon-btn" title="Menu" aria-label="Menu">☰</button>
+      </div>
+    </header>
+
+    <!-- Start / Mode Selection Screen -->
+    <section id="startScreen" class="overlay">
+      <div class="panel">
+        <p class="eyebrow">INDORE · ~5 KM TACTICAL RADIUS</p>
+        <h1 class="title">THE <span>HUNT</span></h1>
+        <p class="subtitle">
+          One hidden Traitor. Watch for the nervous heartbeat ring and marked death zones.
+          Strike the wrong Survivor and you're eliminated.
+        </p>
+
+        <div class="mode-actions">
+          <button id="soloModeBtn" class="btn btn-primary">SOLO LEVELS</button>
+          <button id="friendsModeBtn" class="btn btn-secondary">PLAY WITH FRIENDS</button>
+        </div>
+
+        <div class="quick-legend">
+          <span><strong>Desktop:</strong> WASD / Arrows · Space Strike · M Manipulate · F Fake Survivor</span>
+          <span><strong>Mobile:</strong> Touch Joystick · Action Buttons</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Host Match Setup Lobby (Mode 2) -->
+    <section id="hostScreen" class="overlay hidden">
+      <div class="panel">
+        <p class="eyebrow">HOST SETUP · PASS-AND-PLAY</p>
+        <h2 class="panel-title">Create Match</h2>
+
+        <div class="form-grid">
+          <label class="field">
+            <span>Real Players (2–6)</span>
+            <select id="realPlayersSelect">
+              <option value="2">2 Players</option>
+              <option value="3">3 Players</option>
+              <option value="4" selected>4 Players</option>
+              <option value="5">5 Players</option>
+              <option value="6">6 Players</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>AI Decoy Bots (0–4)</span>
+            <select id="aiBotsSelect">
+              <option value="0" selected>0 Bots</option>
+              <option value="1">1 Bot</option>
+              <option value="2">2 Bots</option>
+              <option value="3">3 Bots</option>
+              <option value="4">4 Bots</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Match Time Limit</span>
+            <select id="matchTimeSelect">
+              <option value="60">60s</option>
+              <option value="90" selected>90s</option>
+              <option value="120">120s</option>
+              <option value="180">180s</option>
+              <option value="0">Unlimited</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Turn Duration</span>
+            <select id="turnTimeSelect">
+              <option value="5" selected>5s / turn</option>
+              <option value="8">8s / turn</option>
+              <option value="10">10s / turn</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="toggle-row">
+          <span>Enable Special Skills (Manipulate / 5s Fake Survivor)</span>
+          <input type="checkbox" id="skillsToggle" checked />
+        </label>
+
+        <div class="mode-actions">
+          <button id="createMatchBtn" class="btn btn-primary">CREATE MATCH</button>
+          <button id="backFromHostBtn" class="btn btn-ghost">BACK</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Private Role Reveal / Turn Handoff Overlay (Mode 2) -->
+    <section id="roleScreen" class="overlay hidden">
+      <div class="panel">
+        <p class="eyebrow" id="handoffLabel">PASS DEVICE</p>
+        <h2 class="panel-title" id="handoffPlayer">PLAYER 1</h2>
+        <p class="subtitle" id="handoffPrompt">Keep the screen private before revealing your role.</p>
+
+        <div id="roleCard" class="role-card hidden">
+          <span id="roleTitle">SURVIVOR</span>
+          <p id="roleDesc">Spot the Traitor's heartbeat ring. Strike wisely.</p>
+        </div>
+
+        <div class="mode-actions">
+          <button id="revealRoleBtn" class="btn btn-primary">REVEAL ROLE</button>
+          <button id="nextRoleBtn" class="btn btn-secondary hidden">NEXT PLAYER</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- End of Round / Level / Victory Overlay -->
+    <section id="endScreen" class="overlay hidden">
+      <div class="panel">
+        <p class="eyebrow" id="endEyebrow">RESULT</p>
+        <h2 class="panel-title" id="endTitle">LEVEL CLEAR</h2>
+        <p class="subtitle" id="endMessage">Traitor eliminated inside Rajwada.</p>
+        <div class="mode-actions">
+          <button id="endPrimaryBtn" class="btn btn-primary">NEXT LEVEL</button>
+          <button id="endMenuBtn" class="btn btn-ghost">MAIN MENU</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Mobile Touch Controls (Shown automatically on touch/small screens during gameplay) -->
+    <div id="touchControls" class="hidden">
+      <div id="joystickZone">
+        <div id="joystickBase">
+          <div id="joystickThumb"></div>
+        </div>
+      </div>
+
+      <div id="actionZone">
+        <button id="skillBtn" class="touch-action secondary-action" aria-label="Skill">M</button>
+        <button id="strikeBtn" class="touch-action primary-action" aria-label="Strike">STRIKE</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
