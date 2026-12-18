@@ -301,4 +301,37 @@
           <button id="nextRoleBtn" class="btn btn-secondary hidden">NEXT PLAYER</button>
         </div>
       </div>
-    </
+    </section>
+
+    <!-- End Screen -->
+    <section id="endScreen" class="overlay hidden">
+      <div class="panel">
+        <p class="eyebrow" id="endEyebrow">RESULT</p>
+        <h2 class="panel-title" id="endTitle">LEVEL CLEAR</h2>
+        <p class="subtitle" id="endMessage">Traitor eliminated inside Rajwada.</p>
+        <div class="mode-actions">
+          <button id="endPrimaryBtn" class="btn btn-primary">NEXT LEVEL</button>
+          <button id="endMenuBtn" class="btn btn-ghost">MAIN MENU</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Mobile Touch Controls -->
+    <div id="touchControls" class="hidden">
+      <div id="joystickZone">
+        <div id="joystickBase">
+          <div id="joystickThumb"></div>
+        </div>
+      </div>
+
+      <div id="actionZone">
+        <button id="skillBtn" class="touch-action secondary-action" aria-label="Skill">M</button>
+        <button id="strikeBtn" class="touch-action primary-action" aria-label="Fire">FIRE</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="storage.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
