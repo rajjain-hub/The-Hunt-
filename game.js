@@ -935,3 +935,37 @@
   resizeCanvas();
   refreshHubUI();
 })();
+  // --- SPLASH SCREEN & LANDSCAPE LOCK ---
+  async function lockLandscape() {
+    try {
+      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      }
+      if (screen.orientation && screen.orientation.lock) {
+        await screen.orientation.lock('landscape');
+      }
+    } catch {
+      // Gracefully ignored on browsers that block orientation lock (e.g. iOS Safari)
+    }
+  }
+
+  const splashScreen = document.getElementById('splashScreen');
+  if (splashScreen) {
+    const dismissSplash = () => {
+      if (splashScreen.classList.contains('fade-out')) return;
+      splashScreen.classList.add('fade-out');
+      setTimeout(() => splashScreen.remove(), 600);
+    };
+
+    const splashTimer = setTimeout(dismissSplash, 2400);
+
+    splashScreen.addEventListener('click', () => {
+      clearTimeout(splashTimer);
+      lockLandscape();
+      dismissSplash();
+    });
+  }
+
+  document.getElementById('soloModeBtn')?.addEventListener('click', lockLandscape);
+  document.getElementById('createMatchBtn')?.addEventListener('click', lockLandscape);
+
