@@ -82,6 +82,7 @@ body:fullscreen,
   letter-spacing: 0.14em;
   z-index: 25;
   backdrop-filter: blur(6px);
+  pointer-events: none;
 }
 
 /* In-Game HUD */
