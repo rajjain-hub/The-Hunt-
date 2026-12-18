@@ -3,11 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>THE HUNT — Indore Tactical Deduction</title>
+  <meta name="theme-color" content="#0a192f" />
+  <title>THE HUNT — Tactical Deduction</title>
+  <link rel="icon" type="image/png" href="favicon.png" />
+  <link rel="manifest" href="manifest.json" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div id="app">
+    <!-- Starting Splash Screen (Shows logo.png first, then fades to Main Screen) -->
+    <section id="splashScreen" class="splash-screen">
+      <div class="splash-content">
+        <img src="logo.png" alt="THE HUNT" class="splash-logo" />
+        <div class="splash-bar">
+          <div class="splash-bar-fill"></div>
+        </div>
+        <p class="splash-hint">TAP TO START</p>
+      </div>
+    </section>
+
     <!-- Main Tactical Canvas -->
     <canvas id="gameCanvas"></canvas>
 
@@ -37,7 +51,7 @@
       </div>
     </header>
 
-    <!-- Start / Hub Screen -->
+    <!-- Start / Main Hub Screen -->
     <section id="startScreen" class="overlay">
       <!-- Clean Top Navigation Bar -->
       <nav class="hub-bar">
@@ -257,3 +271,5 @@
   <script src="game.js"></script>
 </body>
 </html>
+
+  
