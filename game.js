@@ -327,6 +327,7 @@
     roleScreen.classList.add('hidden');
     endScreen.classList.add('hidden');
     hud.classList.remove('hidden');
+    document.getElementById('controlsHint')?.classList.remove('hidden');
     updateTouchVisibility();
     updateSkillButtonLabel();
 
@@ -470,6 +471,7 @@
   function endMatch(eyebrow, title, message, primaryLabel, onPrimary) {
     state = 'ENDED';
     hud.classList.add('hidden');
+    document.getElementById('controlsHint')?.classList.add('hidden');
     touchControls.classList.add('hidden');
     document.getElementById('endEyebrow').textContent = eyebrow;
     document.getElementById('endTitle').textContent = title;
@@ -494,6 +496,21 @@
 
   window.addEventListener('keyup', (e) => {
     keys[e.key.toLowerCase()] = false;
+  });
+
+  // --- DESKTOP MOUSE AIM & LEFT-CLICK FIRE ---
+  canvas.addEventListener('mousemove', (e) => {
+    if (state !== 'PLAYING') return;
+    const active = players[activePlayerIndex];
+    if (!active || !active.alive) return;
+    const dx = e.clientX - window.innerWidth / 2;
+    const dy = e.clientY - window.innerHeight / 2;
+    active.angle = Math.atan2(dy, dx);
+  });
+
+  canvas.addEventListener('mousedown', (e) => {
+    if (state !== 'PLAYING' || e.button !== 0) return;
+    performStrike();
   });
 
   joystickZone.addEventListener('touchstart', (e) => {
@@ -1527,6 +1544,7 @@
   document.getElementById('pauseBtn').addEventListener('click', () => {
     state = 'MENU';
     hud.classList.add('hidden');
+    document.getElementById('controlsHint')?.classList.add('hidden');
     touchControls.classList.add('hidden');
     startScreen.classList.remove('hidden');
     drawCharacterPreview();
