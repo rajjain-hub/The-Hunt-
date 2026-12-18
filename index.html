@@ -52,7 +52,13 @@
       </div>
     </header>
 
-    <!-- Start / Main Hub Screen (Free Fire-Style Horizontal Lobby) -->
+    <!-- On-Screen Control Guide (Bottom Center, shown during gameplay) -->
+    <div id="controlsHint" class="controls-hint hidden">
+      <span class="hint-desktop"><b>WASD</b> Move &nbsp;·&nbsp; <b>Mouse</b> Aim &nbsp;·&nbsp; <b>Click / Space</b> Shoot &nbsp;·&nbsp; <b>M / F</b> Skill</span>
+      <span class="hint-mobile"><b>Left Stick</b> Move &nbsp;·&nbsp; <b>Drag FIRE</b> Aim &amp; Shoot &nbsp;·&nbsp; <b>M / F</b> Skill</span>
+    </div>
+
+    <!-- Start / Main Hub Screen (Horizontal Lobby) -->
     <section id="startScreen" class="overlay lobby-screen">
       <nav class="hub-bar">
         <button id="profileBtn" class="profile-pill" title="Switch Local Profile">
@@ -69,9 +75,9 @@
       </nav>
 
       <div class="lobby-grid">
-        <!-- Left Sidebar: Armory & Daily Tasks -->
+        <!-- Left Sidebar: Character, Armory & Daily Tasks -->
         <aside class="lobby-side left-side">
-                    <button id="characterBtn" class="side-btn">
+          <button id="characterBtn" class="side-btn">
             <span class="side-icon">🪖</span>
             <span class="side-text">
               <strong>CHARACTER</strong>
@@ -137,20 +143,20 @@
         <p id="profileError" class="error-text hidden"></p>
 
         <div class="mode-actions">
-          <button id="createProfileBtn" class="btn btn-primary">CREATE & USE</button>
+          <button id="createProfileBtn" class="btn btn-primary">CREATE &amp; USE</button>
           <button id="closeProfileBtn" class="btn btn-ghost">CONTINUE AS GUEST</button>
         </div>
       </div>
     </section>
 
-        <!-- Character Select Modal -->
+    <!-- Character Select Modal -->
     <section id="characterScreen" class="overlay hidden">
       <div class="panel">
         <p class="eyebrow">OPERATORS · SAVED LOCALLY</p>
         <h2 class="panel-title">Choose Character</h2>
         <div id="characterList" class="char-grid"></div>
         <div class="mode-actions" style="margin-top: 18px;">
-          <button id="closeCharacterBtn" class="btn btn-primary">SELECT & SAVE</button>
+          <button id="closeCharacterBtn" class="btn btn-primary">SELECT &amp; SAVE</button>
         </div>
       </div>
     </section>
@@ -159,7 +165,7 @@
     <section id="armoryScreen" class="overlay hidden">
       <div class="panel">
         <p class="eyebrow">LOADOUT · SAVED LOCALLY</p>
-        <h2 class="panel-title">Weapons & Character</h2>
+        <h2 class="panel-title">Weapons &amp; Character</h2>
 
         <p class="section-label">SELECT WEAPON</p>
         <div id="weaponList" class="weapon-grid"></div>
@@ -171,7 +177,7 @@
         <div id="visorSwatches" class="swatch-row"></div>
 
         <div class="mode-actions" style="margin-top: 18px;">
-          <button id="closeArmoryBtn" class="btn btn-primary">EQUIP & SAVE</button>
+          <button id="closeArmoryBtn" class="btn btn-primary">EQUIP &amp; SAVE</button>
         </div>
       </div>
     </section>
@@ -211,7 +217,7 @@
 
         <div class="mode-actions">
           <button id="resetDataBtn" class="btn btn-ghost">RESET ACTIVE PROFILE</button>
-          <button id="closeSettingsBtn" class="btn btn-secondary">SAVE & CLOSE</button>
+          <button id="closeSettingsBtn" class="btn btn-secondary">SAVE &amp; CLOSE</button>
         </div>
       </div>
     </section>
@@ -295,37 +301,4 @@
           <button id="nextRoleBtn" class="btn btn-secondary hidden">NEXT PLAYER</button>
         </div>
       </div>
-    </section>
-
-    <!-- End Screen -->
-    <section id="endScreen" class="overlay hidden">
-      <div class="panel">
-        <p class="eyebrow" id="endEyebrow">RESULT</p>
-        <h2 class="panel-title" id="endTitle">LEVEL CLEAR</h2>
-        <p class="subtitle" id="endMessage">Traitor eliminated inside Rajwada.</p>
-        <div class="mode-actions">
-          <button id="endPrimaryBtn" class="btn btn-primary">NEXT LEVEL</button>
-          <button id="endMenuBtn" class="btn btn-ghost">MAIN MENU</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- Mobile Touch Controls -->
-    <div id="touchControls" class="hidden">
-      <div id="joystickZone">
-        <div id="joystickBase">
-          <div id="joystickThumb"></div>
-        </div>
-      </div>
-
-      <div id="actionZone">
-        <button id="skillBtn" class="touch-action secondary-action" aria-label="Skill">M</button>
-        <button id="strikeBtn" class="touch-action primary-action" aria-label="Fire">FIRE</button>
-      </div>
-    </div>
-  </div>
-
-  <script src="storage.js"></script>
-  <script src="game.js"></script>
-</body>
-</html>
+    </
