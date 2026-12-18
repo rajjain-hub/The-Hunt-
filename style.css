@@ -99,7 +99,7 @@ body:fullscreen,
 }
 
 #hud > * {
-  pointer-events: auto;
+  pointer-events: none;
 }
 
 .hud-group {
