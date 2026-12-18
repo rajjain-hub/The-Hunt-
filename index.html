@@ -71,6 +71,14 @@
       <div class="lobby-grid">
         <!-- Left Sidebar: Armory & Daily Tasks -->
         <aside class="lobby-side left-side">
+                    <button id="characterBtn" class="side-btn">
+            <span class="side-icon">🪖</span>
+            <span class="side-text">
+              <strong>CHARACTER</strong>
+              <small>Choose operator</small>
+            </span>
+          </button>
+
           <button id="armoryBtn" class="side-btn">
             <span class="side-icon">🔫</span>
             <span class="side-text">
@@ -90,7 +98,7 @@
 
         <!-- Center Stage: Live Character Preview -->
         <div class="lobby-center">
-          <canvas id="characterPreview" width="240" height="240"></canvas>
+          <canvas id="characterPreview" width="300" height="400"></canvas>
           <p class="preview-caption">INDORE · ~5 KM TACTICAL MAP</p>
         </div>
 
@@ -131,6 +139,18 @@
         <div class="mode-actions">
           <button id="createProfileBtn" class="btn btn-primary">CREATE & USE</button>
           <button id="closeProfileBtn" class="btn btn-ghost">CONTINUE AS GUEST</button>
+        </div>
+      </div>
+    </section>
+
+        <!-- Character Select Modal -->
+    <section id="characterScreen" class="overlay hidden">
+      <div class="panel">
+        <p class="eyebrow">OPERATORS · SAVED LOCALLY</p>
+        <h2 class="panel-title">Choose Character</h2>
+        <div id="characterList" class="char-grid"></div>
+        <div class="mode-actions" style="margin-top: 18px;">
+          <button id="closeCharacterBtn" class="btn btn-primary">SELECT & SAVE</button>
         </div>
       </div>
     </section>
