@@ -6,7 +6,7 @@ const PROFILE_PREFIX = 'the_hunt_profile_';
 let activeProfile = null;
 
 function todayKey() {
-  return new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+  return new Date().toISOString().slice(0, 10);
 }
 
 function generateId() {
@@ -22,7 +22,6 @@ function isValidPin(pin) {
   return /^\d{4}$/.test(String(pin));
 }
 
-// Client-side SHA-256 hash for optional 4-digit PINs
 async function hashPin(pin) {
   const data = new TextEncoder().encode('the_hunt_salt:' + pin);
   const digest = await crypto.subtle.digest('SHA-256', data);
@@ -49,6 +48,11 @@ function defaultProfile(name, pinHash = null) {
     xp: 0,
     dailyDate: todayKey(),
     dailyTasks: defaultDailyTasks(),
+    loadout: {
+      weaponId: 'rifle',
+      armorColor: '#2d4a7a',
+      visorColor: '#64ffda'
+    },
     settings: {
       sound: false,
       vibrate: true,
@@ -78,15 +82,12 @@ function ensureDailyReset(profile) {
   return profile;
 }
 
-// Hardening: Never allow URL parameters or hashes to load or switch any user profile
 if (window.location.search || window.location.hash) {
-  const cleanUrl = window.location.pathname;
-  window.history.replaceState({}, document.title, cleanUrl);
+  window.history.replaceState({}, document.title, window.location.pathname);
 }
 
 const HuntStorage = {
   listProfiles() {
-    // Returns only public metadata (id + name + whether a PIN is set)
     return getIndex().map(({ id, name, hasPin }) => ({ id, name, hasPin }));
   },
 
@@ -122,12 +123,10 @@ const HuntStorage = {
 
   async unlockProfile(rawId, rawPin = '') {
     const id = String(rawId || '');
-    // Reject empty IDs or any ID containing whitespace
     if (!id || /\s/.test(id)) {
       return { ok: false, error: 'Invalid profile ID.' };
     }
 
-    // Only allow IDs that exist exactly in the index
     const exists = getIndex().some(p => p.id === id);
     if (!exists) {
       return { ok: false, error: 'Profile not found.' };
@@ -158,7 +157,6 @@ const HuntStorage = {
     activeProfile = null;
   },
 
-  // Returns a copy without exposing pinHash
   getSafeProfile() {
     if (!activeProfile) return null;
     const { pinHash, ...safe } = activeProfile;
@@ -179,6 +177,12 @@ const HuntStorage = {
       activeProfile.xp += task.xp;
       this.save();
     }
+  },
+
+  updateLoadout(newLoadout) {
+    if (!activeProfile) return;
+    activeProfile.loadout = { ...activeProfile.loadout, ...newLoadout };
+    this.save();
   },
 
   updateSettings(newSettings) {
