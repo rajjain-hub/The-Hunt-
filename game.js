@@ -334,9 +334,9 @@
   function startSoloLevel(lvl) {
     mode = 'SOLO';
     currentLevel = Math.max(1, lvl);
-    const botCount = Math.min(3 + currentLevel, 6);
+    const botCount = Math.min(3 + currentLevel, 9);
     const total = botCount + 1;
-    maxTimeLimit = Math.max(60, 105 - currentLevel * 12);
+    maxTimeLimit = Math.max(42, 105 - currentLevel * 9);
     timeRemaining = maxTimeLimit;
     matchElapsed = 0;
     safeZoneRadius = SAFEZONE_START;
@@ -683,10 +683,18 @@
       const row = document.createElement('button');
       row.className = 'task-item';
       const timeLabel = r.timeLimit > 0 ? `${r.timeLimit}s` : '∞';
-      row.innerHTML = `
-        <span><strong>${r.code}</strong> · Host: ${r.hostName} (${timeLabel})</span>
-        <span class="task-reward">${r.playerCount}/${r.maxPlayers} JOIN</span>
-      `;
+      const leftSpan = document.createElement('span');
+      const codeStrong = document.createElement('strong');
+      codeStrong.textContent = String(r.code || '');
+      leftSpan.appendChild(codeStrong);
+      leftSpan.appendChild(document.createTextNode(` · Host: ${String(r.hostName || 'Host')} (${timeLabel})`));
+
+      const rightSpan = document.createElement('span');
+      rightSpan.className = 'task-reward';
+      rightSpan.textContent = `${r.playerCount}/${r.maxPlayers} JOIN`;
+
+      row.appendChild(leftSpan);
+      row.appendChild(rightSpan);
       row.onclick = () => joinRoomByCode(r.code);
       container.appendChild(row);
     });
@@ -709,11 +717,27 @@
       const isMe = m.id === mp.clientId;
       const row = document.createElement('div');
       row.className = `task-item ${isMe ? 'active-prof' : ''}`;
-      const tags = [
-        m.isHost ? '<span class="host-tag">HOST</span>' : '',
-        isMe ? '<span class="task-reward">YOU</span>' : ''
-      ].filter(Boolean).join(' ');
-      row.innerHTML = `<span>${m.name}</span><span>${tags}</span>`;
+
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = String(m.name || 'Player');
+
+      const tagsSpan = document.createElement('span');
+      if (m.isHost) {
+        const hostTag = document.createElement('span');
+        hostTag.className = 'host-tag';
+        hostTag.textContent = 'HOST';
+        tagsSpan.appendChild(hostTag);
+      }
+      if (isMe) {
+        if (m.isHost) tagsSpan.appendChild(document.createTextNode(' '));
+        const youTag = document.createElement('span');
+        youTag.className = 'task-reward';
+        youTag.textContent = 'YOU';
+        tagsSpan.appendChild(youTag);
+      }
+
+      row.appendChild(nameSpan);
+      row.appendChild(tagsSpan);
       listEl.appendChild(row);
     });
 
@@ -1510,10 +1534,27 @@
       }
 
       if (p.isBot) {
+        const levelBotSpeed = BOT_SPEED + Math.min((currentLevel - 1) * 10, 70);
+        const traitorAggroDelay = Math.max(2.5, 10 - (currentLevel - 1) * 1.4);
+        const traitorSeekRange = 320 + Math.min((currentLevel - 1) * 28, 160);
+
         p.aiWait -= dt;
         const dToCenter = Math.hypot(p.x - WORLD_SIZE / 2, p.y - WORLD_SIZE / 2);
         const dToTarget = Math.hypot(p.aiTarget.x - p.x, p.aiTarget.y - p.y);
-        if (dToCenter > safeZoneRadius - 40 || dToTarget < 24 || p.aiWait <= 0) {
+
+        if (p.isTraitor && currentLevel >= 3 && p.hp < 65 && p.fakeSurvivorLeft > 0) {
+          p.fakeSurvivorLeft -= 1;
+          p.fakeSurvivorTimer = 5.0;
+          p.nervousTimer = 0;
+        }
+
+        const prey = (p.isTraitor && matchElapsed > traitorAggroDelay)
+          ? players.filter(o => o.alive && o.id !== p.id).sort((a, b) => dist(p, a) - dist(p, b))[0]
+          : null;
+
+        if (prey && currentLevel >= 2 && dist(p, prey) < traitorSeekRange * 1.35) {
+          p.aiTarget = { x: prey.x, y: prey.y };
+        } else if (dToCenter > safeZoneRadius - 40 || dToTarget < 24 || p.aiWait <= 0) {
           const angle = Math.random() * Math.PI * 2;
           const r = Math.random() * Math.min(Math.max(safeZoneRadius - 80, 100), 680);
           p.aiTarget = {
@@ -1522,17 +1563,15 @@
           };
           p.aiWait = 2.5 + Math.random() * 2.5;
         }
+
         const ax = (p.aiTarget.x - p.x) / Math.max(dToTarget, 1);
         const ay = (p.aiTarget.y - p.y) / Math.max(dToTarget, 1);
-        moveWithCollisions(p, ax * BOT_SPEED * dt, ay * BOT_SPEED * dt);
+        moveWithCollisions(p, ax * levelBotSpeed * dt, ay * levelBotSpeed * dt);
         p.angle = Math.atan2(ay, ax);
 
-        if (p.isTraitor && matchElapsed > 10 && p.fireCooldown <= 0) {
-          const target = players.find(o => o.alive && o.id !== p.id && dist(p, o) < 320);
-          if (target) {
-            p.angle = Math.atan2(target.y - p.y, target.x - p.x);
-            fireGun(p);
-          }
+        if (prey && p.fireCooldown <= 0 && dist(p, prey) < traitorSeekRange) {
+          p.angle = Math.atan2(prey.y - p.y, prey.x - p.x);
+          fireGun(p);
         }
       }
     }
@@ -2599,7 +2638,13 @@
       const btn = document.createElement('button');
       const isCurrent = active && active.id === prof.id;
       btn.className = `task-item ${isCurrent ? 'active-prof' : ''}`;
-      btn.innerHTML = `<span>${prof.name} ${prof.hasPin ? '🔒' : ''}</span><span class="task-reward">${isCurrent ? 'ACTIVE' : 'SWITCH'}</span>`;
+      const profNameSpan = document.createElement('span');
+      profNameSpan.textContent = `${String(prof.name || 'Player')} ${prof.hasPin ? '🔒' : ''}`;
+      const profTagSpan = document.createElement('span');
+      profTagSpan.className = 'task-reward';
+      profTagSpan.textContent = isCurrent ? 'ACTIVE' : 'SWITCH';
+      btn.appendChild(profNameSpan);
+      btn.appendChild(profTagSpan);
       btn.onclick = async () => {
         errEl.classList.add('hidden');
         if (prof.hasPin) {

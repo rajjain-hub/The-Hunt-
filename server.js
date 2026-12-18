@@ -8,11 +8,36 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 
-app.use(express.static(__dirname));
+const SAFE_PUBLIC_FILES = new Set([
+  'index.html',
+  'style.css',
+  'game.js',
+  'storage.js',
+  'manifest.json',
+  'logo.png',
+  'favicon.png'
+]);
+
+app.use('/assets', express.static(path.join(__dirname, 'public', 'assets')));
+
+app.get('/:file', (req, res, next) => {
+  if (SAFE_PUBLIC_FILES.has(req.params.file)) {
+    return res.sendFile(path.join(__dirname, req.params.file));
+  }
+  return next();
+});
+
 app.use('/api', engine.createApiRouter());
 
-app.get('*', (_req, res) => {
+app.get('/', (_req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
+});
+
+app.use((req, res) => {
+  if (path.extname(req.path)) {
+    return res.status(404).end();
+  }
+  return res.sendFile(path.join(__dirname, 'index.html'));
 });
 
 const server = http.createServer(app);

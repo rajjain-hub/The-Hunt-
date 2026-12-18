@@ -208,3 +208,5 @@ const HuntStorage = {
     activeProfile = null;
   }
 };
+
+window.HuntStorage = HuntStorage;

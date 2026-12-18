@@ -158,7 +158,19 @@ function deserializeRoom(raw) {
   return parsed;
 }
 
+function pruneStaleMemRooms() {
+  const now = Date.now();
+  const maxIdleMs = 30 * 60 * 1000;
+  for (const [code, room] of memRooms.entries()) {
+    const lastActive = room.updatedAt || (room.match && room.match.lastTick) || 0;
+    if (lastActive && now - lastActive > maxIdleMs) {
+      memRooms.delete(code);
+    }
+  }
+}
+
 async function saveRoom(room) {
+  room.updatedAt = Date.now();
   memRooms.set(room.code, room);
   if (!getRedisConfig()) return;
   const cmds = [
@@ -256,6 +268,7 @@ async function listOpenRooms() {
     return list;
   }
 
+  pruneStaleMemRooms();
   const list = [];
   for (const room of memRooms.values()) {
     if (room.status !== 'WAITING') continue;
@@ -772,14 +785,10 @@ function createApiRouter() {
   });
 
   router.post('/room/create', async (req, res) => {
+    pruneStaleMemRooms();
     const body = req.body || {};
-    const clientId = sanitizeName(body.clientId, `u_${crypto.randomBytes(4).toString('hex')}`);
-    const oldRoom = findRoomForClientMem(clientId);
-    if (oldRoom) {
-      const r = removeMemberFromRoomSync(oldRoom, clientId);
-      if (r.empty) await deleteRoom(oldRoom.code);
-      else if (r.removed) await saveRoom(oldRoom);
-    }
+    // Always mint a fresh server-assigned clientId to prevent collisions or kicking another player
+    const clientId = `u_${crypto.randomBytes(6).toString('hex')}`;
 
     const code = await generateRoomCode();
     const cfg = body.config || {};
@@ -797,6 +806,7 @@ function createApiRouter() {
       hostId: clientId,
       status: 'WAITING',
       matchSeq: 0,
+      updatedAt: Date.now(),
       config: { maxPlayers, aiBots, timeLimit, skills },
       members: [{ id: clientId, secret, name, loadout }],
       match: null,
@@ -819,16 +829,19 @@ function createApiRouter() {
     if (room.status !== 'WAITING') return res.status(409).json({ error: 'Match has already started in that room.' });
     if (room.members.length >= room.config.maxPlayers) return res.status(409).json({ error: 'Room is full.' });
 
-    const clientId = sanitizeName(body.clientId, `u_${crypto.randomBytes(4).toString('hex')}`);
-    const existing = room.members.find(m => m.id === clientId);
+    // Only allow re-joining an existing slot if the caller proves ownership with matching playerSecret
+    const existing = body.clientId && body.secret
+      ? room.members.find(m => m.id === body.clientId && m.secret === body.secret)
+      : null;
     if (existing) {
       return res.json({
-        youId: clientId,
+        youId: existing.id,
         playerSecret: existing.secret,
         room: publicRoomState(room)
       });
     }
 
+    const clientId = `u_${crypto.randomBytes(6).toString('hex')}`;
     const secret = createSecret();
     const name = sanitizeName(body.name, `P${room.members.length + 1}`);
     const loadout = sanitizeLoadout(body.loadout);
