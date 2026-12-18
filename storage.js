@@ -2,8 +2,11 @@
 
 const PROFILES_INDEX_KEY = 'the_hunt_profiles_index_v1';
 const PROFILE_PREFIX = 'the_hunt_profile_';
+const GUEST_KEY = 'the_hunt_guest_v1';
+const ACTIVE_PROFILE_KEY = 'the_hunt_active_profile_id_v1';
 
 let activeProfile = null;
+let guestProfile = null;
 
 function todayKey() {
   return new Date().toISOString().slice(0, 10);
@@ -38,9 +41,9 @@ function defaultDailyTasks() {
   ];
 }
 
-function defaultProfile(name, pinHash = null) {
+function defaultProfile(name, pinHash = null, idOverride = null) {
   return {
-    id: generateId(),
+    id: idOverride || generateId(),
     name: normalizeName(name).slice(0, 16) || 'Player',
     pinHash,
     unlockedLevel: 1,
@@ -76,6 +79,13 @@ function saveIndex(list) {
 }
 
 function ensureDailyReset(profile) {
+  if (!profile.dailyTasks) profile.dailyTasks = defaultDailyTasks();
+  if (!profile.loadout) profile.loadout = defaultProfile('Guest').loadout;
+  if (!profile.settings) profile.settings = defaultProfile('Guest').settings;
+  if (typeof profile.unlockedLevel !== 'number' || profile.unlockedLevel < 1) profile.unlockedLevel = 1;
+  if (typeof profile.wins !== 'number') profile.wins = 0;
+  if (typeof profile.xp !== 'number') profile.xp = 0;
+
   if (profile.dailyDate !== todayKey()) {
     profile.dailyDate = todayKey();
     profile.dailyTasks = defaultDailyTasks();
@@ -83,9 +93,44 @@ function ensureDailyReset(profile) {
   return profile;
 }
 
+function loadGuest() {
+  if (!guestProfile) {
+    try {
+      const raw = localStorage.getItem(GUEST_KEY);
+      guestProfile = raw ? JSON.parse(raw) : defaultProfile('Guest', null, 'guest');
+    } catch {
+      guestProfile = defaultProfile('Guest', null, 'guest');
+    }
+  }
+  ensureDailyReset(guestProfile);
+  guestProfile.id = 'guest';
+  guestProfile.name = 'Guest';
+  return guestProfile;
+}
+
+function restoreLastActiveProfile() {
+  try {
+    const lastId = localStorage.getItem(ACTIVE_PROFILE_KEY);
+    if (!lastId) return;
+    const raw = localStorage.getItem(PROFILE_PREFIX + lastId);
+    if (!raw) return;
+    const profile = JSON.parse(raw);
+    if (profile && !profile.pinHash) {
+      ensureDailyReset(profile);
+      activeProfile = profile;
+    }
+  } catch {}
+}
+
+function getTargetProfile() {
+  return activeProfile || loadGuest();
+}
+
 if (window.location.search || window.location.hash) {
   window.history.replaceState({}, document.title, window.location.pathname);
 }
+
+restoreLastActiveProfile();
 
 const HuntStorage = {
   listProfiles() {
@@ -119,6 +164,11 @@ const HuntStorage = {
 
     localStorage.setItem(PROFILE_PREFIX + profile.id, JSON.stringify(profile));
     activeProfile = profile;
+    if (!pinHash) {
+      localStorage.setItem(ACTIVE_PROFILE_KEY, profile.id);
+    } else {
+      localStorage.removeItem(ACTIVE_PROFILE_KEY);
+    }
     return { ok: true, profile: this.getSafeProfile() };
   },
 
@@ -150,62 +200,77 @@ const HuntStorage = {
 
     ensureDailyReset(profile);
     activeProfile = profile;
+    if (!profile.pinHash) {
+      localStorage.setItem(ACTIVE_PROFILE_KEY, profile.id);
+    } else {
+      localStorage.removeItem(ACTIVE_PROFILE_KEY);
+    }
     this.save();
     return { ok: true, profile: this.getSafeProfile() };
   },
 
   lockActiveProfile() {
     activeProfile = null;
+    localStorage.removeItem(ACTIVE_PROFILE_KEY);
   },
 
   getSafeProfile() {
-    if (!activeProfile) return null;
-    const { pinHash, ...safe } = activeProfile;
-    return safe;
+    const target = getTargetProfile();
+    const { pinHash, ...safe } = target;
+    return { ...safe, isGuest: !activeProfile };
   },
 
   save() {
-    if (!activeProfile) return;
-    localStorage.setItem(PROFILE_PREFIX + activeProfile.id, JSON.stringify(activeProfile));
+    if (activeProfile) {
+      localStorage.setItem(PROFILE_PREFIX + activeProfile.id, JSON.stringify(activeProfile));
+    } else {
+      const guest = loadGuest();
+      localStorage.setItem(GUEST_KEY, JSON.stringify(guest));
+    }
   },
 
   completeTask(taskId) {
-    if (!activeProfile) return;
-    ensureDailyReset(activeProfile);
-    const task = activeProfile.dailyTasks.find(t => t.id === taskId);
+    const target = getTargetProfile();
+    ensureDailyReset(target);
+    const task = target.dailyTasks.find(t => t.id === taskId);
     if (task && !task.done) {
       task.done = true;
-      activeProfile.xp += task.xp;
+      target.xp += task.xp;
       this.save();
     }
   },
 
   updateLoadout(newLoadout) {
-    if (!activeProfile) return;
-    activeProfile.loadout = { ...activeProfile.loadout, ...newLoadout };
+    const target = getTargetProfile();
+    target.loadout = { ...target.loadout, ...newLoadout };
     this.save();
   },
 
   updateSettings(newSettings) {
-    if (!activeProfile) return;
-    activeProfile.settings = { ...activeProfile.settings, ...newSettings };
+    const target = getTargetProfile();
+    target.settings = { ...target.settings, ...newSettings };
     this.save();
   },
 
   recordLevelWin(level) {
-    if (!activeProfile) return;
-    activeProfile.wins += 1;
-    activeProfile.unlockedLevel = Math.max(activeProfile.unlockedLevel, level + 1);
+    const target = getTargetProfile();
+    target.wins += 1;
+    target.unlockedLevel = Math.max(target.unlockedLevel || 1, level + 1);
     this.completeTask('solo_win');
     this.save();
   },
 
   deleteActiveProfile() {
-    if (!activeProfile) return;
-    const id = activeProfile.id;
-    localStorage.removeItem(PROFILE_PREFIX + id);
-    saveIndex(getIndex().filter(p => p.id !== id));
-    activeProfile = null;
+    if (activeProfile) {
+      const id = activeProfile.id;
+      localStorage.removeItem(PROFILE_PREFIX + id);
+      saveIndex(getIndex().filter(p => p.id !== id));
+      activeProfile = null;
+      localStorage.removeItem(ACTIVE_PROFILE_KEY);
+    } else {
+      guestProfile = defaultProfile('Guest', null, 'guest');
+      localStorage.setItem(GUEST_KEY, JSON.stringify(guestProfile));
+    }
   }
 };
 

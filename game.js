@@ -99,7 +99,7 @@
   let state = 'MENU';
   let mode = 'SOLO';
   let currentLevel = 1;
-  let selectedSoloLevel = 1;
+  let selectedSoloLevel = null;
   let matchConfig = { realPlayers: 4, aiBots: 0, timeLimit: 90, skills: true };
 
   let players = [];
@@ -2426,7 +2426,7 @@
   function updateLevelStepper() {
     const p = window.HuntStorage ? HuntStorage.getSafeProfile() : null;
     const maxLvl = p ? p.unlockedLevel : 1;
-    selectedSoloLevel = clamp(selectedSoloLevel, 1, maxLvl);
+    selectedSoloLevel = clamp(selectedSoloLevel || maxLvl, 1, maxLvl);
     document.getElementById('continueBadge').textContent = `LVL ${selectedSoloLevel}`;
     document.getElementById('prevLevelBtn').disabled = selectedSoloLevel <= 1;
     document.getElementById('nextLevelBtn').disabled = selectedSoloLevel >= maxLvl;
@@ -2440,7 +2440,7 @@
     if (p && p.loadout) loadout = { ...loadout, ...p.loadout };
 
     const maxLvl = p ? p.unlockedLevel : 1;
-    selectedSoloLevel = clamp(selectedSoloLevel || maxLvl, 1, maxLvl);
+    selectedSoloLevel = selectedSoloLevel === null ? maxLvl : clamp(selectedSoloLevel, 1, maxLvl);
     updateLevelStepper();
 
     document.getElementById('statWins').textContent = p ? String(p.wins) : '0';
@@ -2636,7 +2636,7 @@
 
     list.forEach(prof => {
       const btn = document.createElement('button');
-      const isCurrent = active && active.id === prof.id;
+      const isCurrent = active && !active.isGuest && active.id === prof.id;
       btn.className = `task-item ${isCurrent ? 'active-prof' : ''}`;
       const profNameSpan = document.createElement('span');
       profNameSpan.textContent = `${String(prof.name || 'Player')} ${prof.hasPin ? '🔒' : ''}`;
@@ -2715,6 +2715,11 @@
   });
 
   document.getElementById('closeProfileBtn').addEventListener('click', () => {
+    if (window.HuntStorage) {
+      HuntStorage.lockActiveProfile();
+      selectedSoloLevel = null;
+      refreshHubUI();
+    }
     profileScreen.classList.add('hidden');
   });
 
