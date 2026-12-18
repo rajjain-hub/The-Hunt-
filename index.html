@@ -11,7 +11,7 @@
 </head>
 <body>
   <div id="app">
-    <!-- Starting Splash Screen (Shows logo.png first, then fades to Main Screen) -->
+    <!-- Starting Splash Screen -->
     <section id="splashScreen" class="splash-screen">
       <div class="splash-content">
         <img src="logo.png" alt="THE HUNT" class="splash-logo" />
@@ -25,7 +25,7 @@
     <!-- Main Tactical Canvas -->
     <canvas id="gameCanvas"></canvas>
 
-    <!-- Subtle Screen Vignette for Mute-Friendly Alerts -->
+    <!-- Screen Vignette for Alerts -->
     <div id="alertVignette"></div>
 
     <!-- Death Area Alert Banner -->
@@ -33,7 +33,7 @@
       <span id="deathBannerText">ELIMINATION: RAJWADA</span>
     </div>
 
-    <!-- Top HUD (Visible during active match) -->
+    <!-- In-Game Top HUD -->
     <header id="hud" class="hidden">
       <div class="hud-group">
         <div class="hud-badge" id="modeBadge">LVL 1</div>
@@ -47,50 +47,67 @@
 
       <div class="hud-group">
         <button id="muteBtn" class="icon-btn" title="Toggle Sound" aria-label="Toggle Sound">🔇</button>
+        <button id="fullscreenBtn" class="icon-btn" title="Toggle Fullscreen" aria-label="Toggle Fullscreen">⛶</button>
         <button id="pauseBtn" class="icon-btn" title="Menu" aria-label="Menu">☰</button>
       </div>
     </header>
 
-    <!-- Start / Main Hub Screen -->
-    <section id="startScreen" class="overlay">
-      <!-- Clean Top Navigation Bar -->
+    <!-- Start / Main Hub Screen (Free Fire-Style Horizontal Lobby) -->
+    <section id="startScreen" class="overlay lobby-screen">
       <nav class="hub-bar">
         <button id="profileBtn" class="profile-pill" title="Switch Local Profile">
           <span class="avatar-dot" id="avatarDot">G</span>
           <span id="profileName">Guest</span>
         </button>
 
+        <div class="hub-brand">THE <span>HUNT</span></div>
+
         <div class="hub-actions">
-          <button id="tasksBtn" class="icon-btn" title="Daily Tasks" aria-label="Daily Tasks">✓</button>
+          <button id="hubFullscreenBtn" class="icon-btn" title="Fullscreen" aria-label="Fullscreen">⛶</button>
           <button id="settingsBtn" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
         </div>
       </nav>
 
-      <!-- Center Stage -->
-      <div class="panel hero-panel">
-        <p class="eyebrow">INDORE · ~5 KM TACTICAL MAP</p>
-        <h1 class="title">THE <span>HUNT</span></h1>
-        <p class="subtitle">
-          One hidden Traitor. Watch for the nervous heartbeat ring and marked death zones.
-          Wrong strike eliminates you.
-        </p>
+      <div class="lobby-grid">
+        <!-- Left Sidebar: Armory & Daily Tasks -->
+        <aside class="lobby-side left-side">
+          <button id="armoryBtn" class="side-btn">
+            <span class="side-icon">🔫</span>
+            <span class="side-text">
+              <strong>ARMORY</strong>
+              <small id="equippedWeaponLabel">MK-14 RIFLE</small>
+            </span>
+          </button>
 
-        <div class="mode-actions">
-          <button id="soloModeBtn" class="btn btn-primary">
+          <button id="tasksBtn" class="side-btn">
+            <span class="side-icon">✓</span>
+            <span class="side-text">
+              <strong>DAILY TASKS</strong>
+              <small>Reset · 24H</small>
+            </span>
+          </button>
+        </aside>
+
+        <!-- Center Stage: Live Character Preview -->
+        <div class="lobby-center">
+          <canvas id="characterPreview" width="240" height="240"></canvas>
+          <p class="preview-caption">INDORE · ~5 KM TACTICAL MAP</p>
+        </div>
+
+        <!-- Right Side: Play Buttons -->
+        <aside class="lobby-side right-side">
+          <button id="soloModeBtn" class="btn btn-primary lobby-play-btn">
             SOLO LEVELS
             <span id="continueBadge" class="btn-sub">LVL 1</span>
           </button>
-          <button id="friendsModeBtn" class="btn btn-secondary">PLAY WITH FRIENDS</button>
-        </div>
-
-        <div class="quick-legend">
-          <span><strong>Desktop:</strong> WASD / Arrows · Space Strike · M Manipulate · F Fake Survivor</span>
-          <span><strong>Mobile:</strong> Touch Joystick · Action Buttons</span>
-        </div>
+          <button id="friendsModeBtn" class="btn btn-secondary lobby-play-btn">
+            PLAY WITH FRIENDS
+          </button>
+        </aside>
       </div>
     </section>
 
-    <!-- Local Profile Modal (Offline, Isolated, Optional 4-Digit PIN) -->
+    <!-- Local Profile Modal -->
     <section id="profileScreen" class="overlay hidden">
       <div class="panel">
         <p class="eyebrow">OFFLINE LOCAL PROFILES · ISOLATED</p>
@@ -100,7 +117,7 @@
 
         <div class="form-grid" style="grid-template-columns: 1fr;">
           <label class="field">
-            <span>New Profile Name (min 2 chars, no empty spaces)</span>
+            <span>New Profile Name (min 2 chars)</span>
             <input type="text" id="newProfileName" class="text-input" maxlength="16" placeholder="e.g. Raj" />
           </label>
           <label class="field">
@@ -114,6 +131,27 @@
         <div class="mode-actions">
           <button id="createProfileBtn" class="btn btn-primary">CREATE & USE</button>
           <button id="closeProfileBtn" class="btn btn-ghost">CONTINUE AS GUEST</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Armory Modal: Weapons & Character Customization -->
+    <section id="armoryScreen" class="overlay hidden">
+      <div class="panel">
+        <p class="eyebrow">LOADOUT · SAVED LOCALLY</p>
+        <h2 class="panel-title">Weapons & Character</h2>
+
+        <p class="section-label">SELECT WEAPON</p>
+        <div id="weaponList" class="weapon-grid"></div>
+
+        <p class="section-label" style="margin-top: 14px;">ARMOR COLOR</p>
+        <div id="armorSwatches" class="swatch-row"></div>
+
+        <p class="section-label" style="margin-top: 12px;">VISOR COLOR</p>
+        <div id="visorSwatches" class="swatch-row"></div>
+
+        <div class="mode-actions" style="margin-top: 18px;">
+          <button id="closeArmoryBtn" class="btn btn-primary">EQUIP & SAVE</button>
         </div>
       </div>
     </section>
@@ -158,7 +196,7 @@
       </div>
     </section>
 
-    <!-- Host Match Setup Lobby (Mode 2) -->
+    <!-- Host Match Setup Lobby -->
     <section id="hostScreen" class="overlay hidden">
       <div class="panel">
         <p class="eyebrow">HOST SETUP · PASS-AND-PLAY</p>
@@ -220,7 +258,7 @@
       </div>
     </section>
 
-    <!-- Private Role Reveal / Turn Handoff Overlay (Mode 2) -->
+    <!-- Private Role Reveal Overlay -->
     <section id="roleScreen" class="overlay hidden">
       <div class="panel">
         <p class="eyebrow" id="handoffLabel">PASS DEVICE</p>
@@ -229,7 +267,7 @@
 
         <div id="roleCard" class="role-card hidden">
           <span id="roleTitle">SURVIVOR</span>
-          <p id="roleDesc">Spot the Traitor's heartbeat ring. Strike wisely.</p>
+          <p id="roleDesc">Spot the Traitor's heartbeat ring. Fire wisely.</p>
         </div>
 
         <div class="mode-actions">
@@ -239,7 +277,7 @@
       </div>
     </section>
 
-    <!-- End of Round / Level / Victory Overlay -->
+    <!-- End Screen -->
     <section id="endScreen" class="overlay hidden">
       <div class="panel">
         <p class="eyebrow" id="endEyebrow">RESULT</p>
@@ -262,7 +300,7 @@
 
       <div id="actionZone">
         <button id="skillBtn" class="touch-action secondary-action" aria-label="Skill">M</button>
-        <button id="strikeBtn" class="touch-action primary-action" aria-label="Strike">STRIKE</button>
+        <button id="strikeBtn" class="touch-action primary-action" aria-label="Fire">FIRE</button>
       </div>
     </div>
   </div>
@@ -271,5 +309,3 @@
   <script src="game.js"></script>
 </body>
 </html>
-
-  
