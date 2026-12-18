@@ -107,9 +107,24 @@
   let bullets = [];
 
   // Online Multiplayer State (server-authoritative; traitor role is never exposed to clients)
+  function getTabClientId() {
+    try {
+      let id = sessionStorage.getItem('hunt_mp_cid');
+      if (!id) {
+        id = 'u_' + Math.random().toString(36).slice(2, 10);
+        sessionStorage.setItem('hunt_mp_cid', id);
+      }
+      return id;
+    } catch {
+      return 'u_' + Math.random().toString(36).slice(2, 10);
+    }
+  }
+
   const mp = {
+    transport: null, // 'ws' | 'http'
     ws: null,
-    clientId: null,
+    clientId: getTabClientId(),
+    secret: null,
     room: null,
     myRole: 'SURVIVOR',
     skills: true,
@@ -118,6 +133,10 @@
     lastSentDx: 0,
     lastSentDy: 0,
     lastSentAngle: 0,
+    lastFxSeq: 0,
+    roomPollTimer: null,
+    matchPollTimer: null,
+    pollInFlight: false,
     roleBannerTimer: null,
     pendingAction: null
   };
@@ -364,6 +383,106 @@
     el.classList.toggle('hidden', !msg);
   }
 
+  function stopHttpPolling() {
+    clearInterval(mp.roomPollTimer);
+    clearInterval(mp.matchPollTimer);
+    mp.roomPollTimer = null;
+    mp.matchPollTimer = null;
+    mp.pollInFlight = false;
+  }
+
+  async function apiJson(path, method = 'GET', body = null) {
+    const opts = { method, headers: {} };
+    if (body !== null) {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body);
+    }
+    const res = await fetch(path, opts);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `Request failed (${res.status})`);
+    }
+    return data;
+  }
+
+  function startHttpRoomPolling() {
+    stopHttpPolling();
+    if (mp.transport !== 'http' || !mp.room) return;
+    mp.roomPollTimer = setInterval(async () => {
+      if (mp.transport !== 'http' || !mp.room || mp.pollInFlight) return;
+      mp.pollInFlight = true;
+      try {
+        const q = new URLSearchParams({
+          code: mp.room.code,
+          clientId: mp.clientId,
+          secret: mp.secret || ''
+        });
+        const data = await apiJson(`/api/room/poll?${q.toString()}`);
+        if (data.room) {
+          mp.room = data.room;
+          renderRoomScreen();
+        }
+        if (data.status === 'PLAYING' && data.started) {
+          handleServerMessage(data.started);
+        }
+      } catch (err) {
+        showRoomError(err.message);
+      } finally {
+        mp.pollInFlight = false;
+      }
+    }, 750);
+  }
+
+  function startHttpMatchPolling() {
+    stopHttpPolling();
+    if (mp.transport !== 'http' || !mp.room) return;
+    mp.matchPollTimer = setInterval(async () => {
+      if (mp.transport !== 'http' || !mp.room || mode !== 'FRIENDS' || mp.pollInFlight) return;
+      mp.pollInFlight = true;
+      try {
+        const q = new URLSearchParams({
+          code: mp.room.code,
+          clientId: mp.clientId,
+          secret: mp.secret || '',
+          lastFxSeq: String(mp.lastFxSeq || 0)
+        });
+        const data = await apiJson(`/api/match/state?${q.toString()}`);
+        if (data.status === 'ENDED' && data.ended) {
+          stopHttpPolling();
+          handleServerMessage({ type: 'match:ended', ...data.ended });
+          return;
+        }
+        if (data.status === 'WAITING' && data.backToLobby) {
+          handleServerMessage({ type: 'room:update', room: data.room, backToLobby: true });
+          startHttpRoomPolling();
+          return;
+        }
+        if (data.status === 'PLAYING' && data.state) {
+          const st = data.state;
+          if (typeof st.fxSeq === 'number') mp.lastFxSeq = st.fxSeq;
+          if (Array.isArray(st.fxEvents)) {
+            st.fxEvents.forEach(evt => {
+              if (evt.kind === 'role') {
+                handleServerMessage({ type: 'role:assigned', yourRole: evt.yourRole });
+              } else if (evt.kind === 'notice') {
+                handleServerMessage({ type: 'match:private_notice', text: evt.text });
+              } else if (evt.kind === 'alert') {
+                handleServerMessage({ type: 'match:alert', text: evt.text });
+              } else {
+                handleServerMessage({ type: 'match:fx', ...evt });
+              }
+            });
+          }
+          handleServerMessage(st);
+        }
+      } catch {
+        // Ignore transient poll glitches
+      } finally {
+        mp.pollInFlight = false;
+      }
+    }, 105);
+  }
+
   function sendWs(payload) {
     if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
       mp.ws.send(JSON.stringify(payload));
@@ -372,8 +491,119 @@
     return false;
   }
 
+  async function dispatchMp(payload) {
+    if (mp.transport === 'ws') {
+      sendWs(payload);
+      return;
+    }
+    if (mp.transport !== 'http') return;
+
+    try {
+      if (payload.type === 'room:list') {
+        const data = await apiJson('/api/rooms');
+        renderOpenRooms(data.rooms);
+      } else if (payload.type === 'room:create') {
+        const data = await apiJson('/api/room/create', 'POST', {
+          clientId: mp.clientId,
+          name: payload.name,
+          loadout: payload.loadout,
+          config: payload.config
+        });
+        mp.secret = data.playerSecret;
+        handleServerMessage({ type: 'room:joined', youId: data.youId, room: data.room });
+        startHttpRoomPolling();
+      } else if (payload.type === 'room:join') {
+        const data = await apiJson('/api/room/join', 'POST', {
+          clientId: mp.clientId,
+          code: payload.code,
+          name: payload.name,
+          loadout: payload.loadout
+        });
+        mp.secret = data.playerSecret;
+        handleServerMessage({ type: 'room:joined', youId: data.youId, room: data.room });
+        startHttpRoomPolling();
+      } else if (payload.type === 'room:leave') {
+        const code = mp.room ? mp.room.code : null;
+        stopHttpPolling();
+        if (code) {
+          await apiJson('/api/room/leave', 'POST', {
+            code,
+            clientId: mp.clientId,
+            secret: mp.secret
+          }).catch(() => {});
+        }
+      } else if (payload.type === 'room:start') {
+        if (!mp.room) return;
+        const data = await apiJson('/api/room/start', 'POST', {
+          code: mp.room.code,
+          clientId: mp.clientId,
+          secret: mp.secret
+        });
+        if (data.started) handleServerMessage(data.started);
+      } else if (payload.type === 'room:rematch') {
+        if (!mp.room) return;
+        const data = await apiJson('/api/room/rematch', 'POST', {
+          code: mp.room.code,
+          clientId: mp.clientId,
+          secret: mp.secret
+        });
+        handleServerMessage({ type: 'room:update', room: data.room, backToLobby: true });
+        startHttpRoomPolling();
+      } else if (payload.type === 'player:input') {
+        if (!mp.room) return;
+        apiJson('/api/match/input', 'POST', {
+          code: mp.room.code,
+          clientId: mp.clientId,
+          secret: mp.secret,
+          dx: payload.dx,
+          dy: payload.dy,
+          angle: payload.angle
+        }).catch(() => {});
+      } else if (payload.type === 'player:fire') {
+        if (!mp.room) return;
+        apiJson('/api/match/fire', 'POST', {
+          code: mp.room.code,
+          clientId: mp.clientId,
+          secret: mp.secret,
+          angle: payload.angle
+        }).catch(() => {});
+      } else if (payload.type === 'player:skill') {
+        if (!mp.room) return;
+        const data = await apiJson('/api/match/skill', 'POST', {
+          code: mp.room.code,
+          clientId: mp.clientId,
+          secret: mp.secret
+        });
+        if (data && data.notice) triggerAlert(data.notice);
+      }
+    } catch (err) {
+      showFriendsError(err.message);
+      showRoomError(err.message);
+    }
+  }
+
+  function fallbackToHttpTransport(onReady) {
+    apiJson('/api/health')
+      .then(() => {
+        mp.transport = 'http';
+        mp.ws = null;
+        showFriendsError('');
+        const fn = mp.pendingAction || onReady;
+        mp.pendingAction = null;
+        if (fn) fn();
+      })
+      .catch(() => {
+        showFriendsError('Unable to reach multiplayer server.');
+      });
+  }
+
   function ensureSocket(onReady) {
+    if (mp.transport === 'http') {
+      if (onReady) onReady();
+      return;
+    }
     if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
+      mp.transport = 'ws';
       if (onReady) onReady();
       return;
     }
@@ -381,12 +611,30 @@
       mp.pendingAction = onReady || null;
       return;
     }
+
     mp.pendingAction = onReady || null;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${window.location.host}`);
+    let ws;
+    try {
+      ws = new WebSocket(`${proto}//${window.location.host}`);
+    } catch {
+      fallbackToHttpTransport(onReady);
+      return;
+    }
     mp.ws = ws;
 
+    let opened = false;
+    const fallbackTimer = setTimeout(() => {
+      if (!opened && mp.transport !== 'ws') {
+        try { ws.close(); } catch {}
+        fallbackToHttpTransport(onReady);
+      }
+    }, 1100);
+
     ws.onopen = () => {
+      opened = true;
+      clearTimeout(fallbackTimer);
+      mp.transport = 'ws';
       if (mp.pendingAction) {
         const fn = mp.pendingAction;
         mp.pendingAction = null;
@@ -401,14 +649,22 @@
     };
 
     ws.onclose = () => {
+      clearTimeout(fallbackTimer);
       mp.ws = null;
+      if (!opened && mp.transport !== 'ws') {
+        fallbackToHttpTransport(onReady);
+        return;
+      }
       if (mode === 'FRIENDS' && state === 'PLAYING') {
         triggerAlert('DISCONNECTED FROM SERVER');
       }
     };
 
     ws.onerror = () => {
-      showFriendsError('Unable to reach multiplayer server.');
+      clearTimeout(fallbackTimer);
+      if (!opened) {
+        fallbackToHttpTransport(onReady);
+      }
     };
   }
 
@@ -539,10 +795,11 @@
       return;
     }
     if (msg.type === 'room:left') {
+      stopHttpPolling();
       mp.room = null;
       roomScreen.classList.add('hidden');
       hostScreen.classList.remove('hidden');
-      sendWs({ type: 'room:list' });
+      dispatchMp({ type: 'room:list' });
       return;
     }
     if (msg.type === 'match:started') {
@@ -550,6 +807,7 @@
       mp.clientId = msg.youId;
       mp.myRole = msg.yourRole;
       mp.skills = msg.skills;
+      mp.lastFxSeq = 0;
       mp.self = {
         fakeSurvivorTimer: 0,
         fakeSurvivorLeft: 1,
@@ -572,6 +830,7 @@
       enterPlayingState();
       updateMyRoleUI();
       showMySecretRoleCard(msg.yourRole);
+      if (mp.transport === 'http') startHttpMatchPolling();
       return;
     }
     if (msg.type === 'role:assigned') {
@@ -643,10 +902,11 @@
         isHost ? 'RETURN TO ROOM' : 'BACK TO ROOM',
         () => {
           if (isHost) {
-            sendWs({ type: 'room:rematch' });
+            dispatchMp({ type: 'room:rematch' });
           } else if (mp.room) {
             roomScreen.classList.remove('hidden');
             renderRoomScreen();
+            if (mp.transport === 'http') startHttpRoomPolling();
           } else {
             hostScreen.classList.remove('hidden');
           }
@@ -664,7 +924,7 @@
     const skills = document.getElementById('skillsToggle').checked;
 
     ensureSocket(() => {
-      sendWs({
+      dispatchMp({
         type: 'room:create',
         name,
         loadout,
@@ -682,7 +942,7 @@
     }
     const name = getDefaultCallsign();
     ensureSocket(() => {
-      sendWs({ type: 'room:join', code: cleanCode, name, loadout });
+      dispatchMp({ type: 'room:join', code: cleanCode, name, loadout });
     });
   }
 
@@ -816,7 +1076,8 @@
     if (!active || !active.alive) return;
     if (mode === 'FRIENDS') {
       if (mp.self.fireCooldown > 0) return;
-      sendWs({ type: 'player:fire', angle: active.angle });
+      mp.self.fireCooldown = getWeapon(loadout.weaponId).fireRate;
+      dispatchMp({ type: 'player:fire', angle: active.angle });
       return;
     }
     fireGun(active);
@@ -826,7 +1087,7 @@
     if (state !== 'PLAYING') return;
     if (mode === 'FRIENDS') {
       if (!mp.skills) return;
-      sendWs({ type: 'player:skill' });
+      dispatchMp({ type: 'player:skill' });
       return;
     }
     const actor = players[activePlayerIndex];
@@ -1124,16 +1385,21 @@
           }
         }
 
+        if (mp.self.fireCooldown > 0) mp.self.fireCooldown = Math.max(0, mp.self.fireCooldown - dt);
+
         const now = performance.now();
-        const changed = Math.abs(normDx - mp.lastSentDx) > 0.03 ||
-          Math.abs(normDy - mp.lastSentDy) > 0.03 ||
-          Math.abs(active.angle - mp.lastSentAngle) > 0.04;
-        if (changed || now - mp.lastInputAt > 60) {
+        const sendInterval = mp.transport === 'http' ? 85 : 55;
+        const stopChanged = (normDx === 0 && normDy === 0) && (mp.lastSentDx !== 0 || mp.lastSentDy !== 0);
+        const changed = stopChanged ||
+          Math.abs(normDx - mp.lastSentDx) > 0.04 ||
+          Math.abs(normDy - mp.lastSentDy) > 0.04 ||
+          Math.abs(active.angle - mp.lastSentAngle) > 0.05;
+        if (changed || now - mp.lastInputAt > sendInterval) {
           mp.lastInputAt = now;
           mp.lastSentDx = normDx;
           mp.lastSentDy = normDy;
           mp.lastSentAngle = active.angle;
-          sendWs({ type: 'player:input', dx: normDx, dy: normDy, angle: active.angle });
+          dispatchMp({ type: 'player:input', dx: normDx, dy: normDy, angle: active.angle });
         }
 
         const z = getZoneAt(active.x, active.y);
@@ -1147,6 +1413,14 @@
         if (typeof p.targetX === 'number') {
           p.x += (p.targetX - p.x) * lerpRate;
           p.y += (p.targetY - p.y) * lerpRate;
+        }
+      }
+
+      // Smoothly extrapolate projectile movement between network snapshots
+      for (const b of bullets) {
+        if (typeof b.vx === 'number' && typeof b.vy === 'number') {
+          b.x += b.vx * dt;
+          b.y += b.vy * dt;
         }
       }
 
@@ -2182,7 +2456,7 @@
       nameInput.value = p ? p.name : 'Player';
     }
     hostScreen.classList.remove('hidden');
-    ensureSocket(() => sendWs({ type: 'room:list' }));
+    ensureSocket(() => dispatchMp({ type: 'room:list' }));
   });
 
   document.getElementById('tabHostBtn')?.addEventListener('click', () => {
@@ -2199,11 +2473,11 @@
     document.getElementById('joinTabPane').classList.remove('hidden');
     document.getElementById('hostTabPane').classList.add('hidden');
     showFriendsError('');
-    ensureSocket(() => sendWs({ type: 'room:list' }));
+    ensureSocket(() => dispatchMp({ type: 'room:list' }));
   });
 
   document.getElementById('refreshRoomsBtn')?.addEventListener('click', () => {
-    ensureSocket(() => sendWs({ type: 'room:list' }));
+    ensureSocket(() => dispatchMp({ type: 'room:list' }));
   });
 
   document.getElementById('joinCodeBtn')?.addEventListener('click', () => {
@@ -2211,6 +2485,7 @@
   });
 
   document.getElementById('backFromHostBtn').addEventListener('click', () => {
+    stopHttpPolling();
     hostScreen.classList.add('hidden');
     startScreen.classList.remove('hidden');
   });
@@ -2229,15 +2504,16 @@
 
   document.getElementById('startRoomMatchBtn')?.addEventListener('click', () => {
     showRoomError('');
-    sendWs({ type: 'room:start' });
+    dispatchMp({ type: 'room:start' });
   });
 
   document.getElementById('leaveRoomBtn')?.addEventListener('click', () => {
-    sendWs({ type: 'room:leave' });
+    dispatchMp({ type: 'room:leave' });
+    stopHttpPolling();
     mp.room = null;
     roomScreen.classList.add('hidden');
     hostScreen.classList.remove('hidden');
-    ensureSocket(() => sendWs({ type: 'room:list' }));
+    ensureSocket(() => dispatchMp({ type: 'room:list' }));
   });
 
   document.getElementById('deployMatchBtn')?.addEventListener('click', () => {
@@ -2262,7 +2538,8 @@
     if (mode === 'SOLO') {
       startSoloLevel(currentLevel);
     } else {
-      sendWs({ type: 'room:leave' });
+      dispatchMp({ type: 'room:leave' });
+      stopHttpPolling();
       mp.room = null;
       hud.classList.add('hidden');
       desktopHudBar.classList.add('hidden');
@@ -2276,7 +2553,8 @@
   });
   document.getElementById('exitToMenuBtn')?.addEventListener('click', () => {
     if (mode === 'FRIENDS') {
-      sendWs({ type: 'room:leave' });
+      dispatchMp({ type: 'room:leave' });
+      stopHttpPolling();
       mp.room = null;
     }
     state = 'MENU';
@@ -2294,7 +2572,8 @@
 
   document.getElementById('endMenuBtn').addEventListener('click', () => {
     if (mode === 'FRIENDS') {
-      sendWs({ type: 'room:leave' });
+      dispatchMp({ type: 'room:leave' });
+      stopHttpPolling();
       mp.room = null;
     }
     endScreen.classList.add('hidden');
