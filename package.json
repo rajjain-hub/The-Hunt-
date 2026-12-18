@@ -1,0 +1,17 @@
+{
+  "name": "the-hunt",
+  "version": "1.0.0",
+  "private": true,
+  "description": "THE HUNT — Tactical Deduction game set across central Indore",
+  "main": "server.js",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check server.js && node --check storage.js && node --check game.js",
+    "lint": "node --check server.js && node --check storage.js && node --check game.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "ws": "^8.23.3"
+  }
+}

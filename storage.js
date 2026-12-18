@@ -49,6 +49,7 @@ function defaultProfile(name, pinHash = null) {
     dailyDate: todayKey(),
     dailyTasks: defaultDailyTasks(),
     loadout: {
+      charId: 'vanguard',
       weaponId: 'rifle',
       armorColor: '#2d4a7a',
       visorColor: '#64ffda'

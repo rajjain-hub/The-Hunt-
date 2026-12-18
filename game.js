@@ -11,17 +11,30 @@
   const hud = document.getElementById('hud');
   const modeBadge = document.getElementById('modeBadge');
   const zoneBadge = document.getElementById('zoneBadge');
+  const myRoleBadge = document.getElementById('myRoleBadge');
   const timerDisplay = document.getElementById('timerDisplay');
   const aliveDisplay = document.getElementById('aliveDisplay');
 
+  const desktopHudBar = document.getElementById('desktopHudBar');
+  const hudHpFill = document.getElementById('hudHpFill');
+  const hudHpText = document.getElementById('hudHpText');
+  const hudWeaponName = document.getElementById('hudWeaponName');
+  const desktopSkillBtn = document.getElementById('desktopSkillBtn');
+  const desktopSkillKey = document.getElementById('desktopSkillKey');
+  const desktopSkillName = document.getElementById('desktopSkillName');
+  const desktopSkillState = document.getElementById('desktopSkillState');
+
   const startScreen = document.getElementById('startScreen');
   const hostScreen = document.getElementById('hostScreen');
+  const roomScreen = document.getElementById('roomScreen');
   const roleScreen = document.getElementById('roleScreen');
+  const pauseScreen = document.getElementById('pauseScreen');
   const endScreen = document.getElementById('endScreen');
   const profileScreen = document.getElementById('profileScreen');
   const armoryScreen = document.getElementById('armoryScreen');
   const tasksScreen = document.getElementById('tasksScreen');
   const settingsScreen = document.getElementById('settingsScreen');
+  const guideScreen = document.getElementById('guideScreen');
 
   const touchControls = document.getElementById('touchControls');
   const joystickZone = document.getElementById('joystickZone');
@@ -32,7 +45,7 @@
   const WORLD_SIZE = 2000;
   const PLAYER_RADIUS = 18;
   const BULLET_DAMAGE = 34;
-  const MANIPULATE_RANGE = 220;
+  const MANIPULATE_RANGE = 240;
   const PLAYER_SPEED = 245;
   const BOT_SPEED = 148;
 
@@ -86,17 +99,35 @@
   let state = 'MENU';
   let mode = 'SOLO';
   let currentLevel = 1;
-  let matchConfig = { realPlayers: 4, aiBots: 0, timeLimit: 90, turnDuration: 5, skills: true };
+  let selectedSoloLevel = 1;
+  let matchConfig = { realPlayers: 4, aiBots: 0, timeLimit: 90, skills: true };
 
   let players = [];
   let activePlayerIndex = 0;
   let bullets = [];
+
+  // Online Multiplayer State (server-authoritative; traitor role is never exposed to clients)
+  const mp = {
+    ws: null,
+    clientId: null,
+    room: null,
+    myRole: 'SURVIVOR',
+    skills: true,
+    self: { fakeSurvivorTimer: 0, fakeSurvivorLeft: 1, manipulateLeft: 1, fireCooldown: 0 },
+    lastInputAt: 0,
+    lastSentDx: 0,
+    lastSentDy: 0,
+    lastSentAngle: 0,
+    roleBannerTimer: null,
+    pendingAction: null
+  };
   let particles = [];
   let echoes = [];
   let deathMarkers = [];
   let timeRemaining = 90;
   let matchElapsed = 0;
-  let safeZoneRadius = 1150;
+  const SAFEZONE_START = 920;
+  let safeZoneRadius = SAFEZONE_START;
   let safeZoneTarget = 260;
   let maxTimeLimit = 90;
   let deathBannerTimer = 0;
@@ -106,7 +137,9 @@
 
   const keys = {};
   const joystick = { active: false, id: null, dx: 0, dy: 0, originX: 0, originY: 0 };
+  const mouse = { x: window.innerWidth / 2, y: window.innerHeight / 2, active: false, down: false, overCanvas: false };
   let settings = { sound: false, vibrate: true, contrast: false, forceTouch: false };
+  let pendingUnlockProfile = null;
 
   let audioCtx = null;
   function playTone(freq, duration = 0.08, type = 'sine', gainVal = 0.05) {
@@ -134,19 +167,27 @@
     if (settings.vibrate && navigator.vibrate) navigator.vibrate(ms);
   }
 
+  function isTouchMode() {
+    const coarsePointer = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    const isTouchDevice = coarsePointer || ('ontouchstart' in window && window.innerWidth <= 900);
+    return settings.forceTouch || isTouchDevice;
+  }
+
   function resizeCanvas() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = window.innerWidth * dpr;
     canvas.height = window.innerHeight * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    updateTouchVisibility();
+    updateControlsVisibility();
   }
   window.addEventListener('resize', resizeCanvas);
 
-  function updateTouchVisibility() {
-    const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth <= 820;
-    const show = state === 'PLAYING' && (settings.forceTouch || isTouch);
-    touchControls.classList.toggle('hidden', !show);
+  function updateControlsVisibility() {
+    const touchOn = isTouchMode();
+    const playing = state === 'PLAYING';
+    touchControls.classList.toggle('hidden', !(playing && touchOn));
+    desktopHudBar.classList.toggle('hidden', !(playing && !touchOn));
+    canvas.classList.toggle('desktop-aim', playing && !touchOn);
   }
 
   function clamp(v, min, max) {
@@ -165,11 +206,32 @@
     return OBSTACLES.some(o => x + r > o.x && x - r < o.x + o.w && y + r > o.y && y - r < o.y + o.h);
   }
 
+  function enforceSafeZone(entity) {
+    const cx = WORLD_SIZE / 2;
+    const cy = WORLD_SIZE / 2;
+    const maxR = Math.max(PLAYER_RADIUS + 4, safeZoneRadius - PLAYER_RADIUS);
+    const dx = entity.x - cx;
+    const dy = entity.y - cy;
+    const d = Math.hypot(dx, dy);
+    if (d > maxR && d > 0.0001) {
+      const px = clamp(cx + (dx / d) * maxR, 80, WORLD_SIZE - 80);
+      const py = clamp(cy + (dy / d) * maxR, 80, WORLD_SIZE - 80);
+      if (!collidesObstacle(px, py, PLAYER_RADIUS)) {
+        entity.x = px;
+        entity.y = py;
+      } else {
+        if (!collidesObstacle(px, entity.y, PLAYER_RADIUS)) entity.x = px;
+        if (!collidesObstacle(entity.x, py, PLAYER_RADIUS)) entity.y = py;
+      }
+    }
+  }
+
   function moveWithCollisions(entity, dx, dy) {
     const nx = clamp(entity.x + dx, 80, WORLD_SIZE - 80);
     if (!collidesObstacle(nx, entity.y, PLAYER_RADIUS)) entity.x = nx;
     const ny = clamp(entity.y + dy, 80, WORLD_SIZE - 80);
     if (!collidesObstacle(entity.x, ny, PLAYER_RADIUS)) entity.y = ny;
+    enforceSafeZone(entity);
   }
 
   function triggerAlert(text) {
@@ -190,6 +252,12 @@
     return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
   }
 
+  function clearInputs() {
+    for (const k in keys) keys[k] = false;
+    mouse.down = false;
+    resetJoystick();
+  }
+
   function spawnParticles(x, y, color, count = 8, speed = 160) {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -208,10 +276,12 @@
 
   function spawnPointForIndex(i, total) {
     const angle = (i / Math.max(total, 1)) * Math.PI * 2;
-    return {
-      x: WORLD_SIZE / 2 + Math.cos(angle) * 640,
-      y: WORLD_SIZE / 2 + Math.sin(angle) * 640
-    };
+    for (let r = 640; r >= 260; r -= 40) {
+      const x = WORLD_SIZE / 2 + Math.cos(angle) * r;
+      const y = WORLD_SIZE / 2 + Math.sin(angle) * r;
+      if (!collidesObstacle(x, y, PLAYER_RADIUS + 6)) return { x, y };
+    }
+    return { x: WORLD_SIZE / 2, y: WORLD_SIZE / 2 - 140 };
   }
 
   function makePlayer(id, label, isBot, isTraitor, i, total) {
@@ -244,13 +314,13 @@
 
   function startSoloLevel(lvl) {
     mode = 'SOLO';
-    currentLevel = lvl;
-    const botCount = Math.min(3 + lvl, 6);
+    currentLevel = Math.max(1, lvl);
+    const botCount = Math.min(3 + currentLevel, 6);
     const total = botCount + 1;
-    maxTimeLimit = Math.max(60, 105 - lvl * 15);
+    maxTimeLimit = Math.max(60, 105 - currentLevel * 12);
     timeRemaining = maxTimeLimit;
     matchElapsed = 0;
-    safeZoneRadius = 1150;
+    safeZoneRadius = SAFEZONE_START;
     bullets = [];
     particles = [];
     echoes = [];
@@ -264,71 +334,374 @@
     }
 
     activePlayerIndex = 0;
-    modeBadge.textContent = `LVL ${lvl}`;
+    myRoleBadge.classList.add('hidden');
+    modeBadge.textContent = `LVL ${currentLevel}`;
     strikeBtn.textContent = 'FIRE';
     skillBtn.textContent = 'M';
     enterPlayingState();
   }
 
-  let revealQueueIndex = 0;
-  function startFriendsMatch() {
-    mode = 'FRIENDS';
-    const realCount = parseInt(document.getElementById('realPlayersSelect').value, 10);
-    const botCount = parseInt(document.getElementById('aiBotsSelect').value, 10);
-    const timeVal = parseInt(document.getElementById('matchTimeSelect').value, 10);
-    const turnVal = parseInt(document.getElementById('turnTimeSelect').value, 10);
-    const skillsOn = document.getElementById('skillsToggle').checked;
-
-    matchConfig = { realPlayers: realCount, aiBots: botCount, timeLimit: timeVal, turnDuration: turnVal, skills: skillsOn };
-    maxTimeLimit = timeVal;
-    timeRemaining = timeVal > 0 ? timeVal : 9999;
-    matchElapsed = 0;
-    safeZoneRadius = 1150;
-    bullets = [];
-    particles = [];
-    echoes = [];
-    deathMarkers = [];
-    players = [];
-
-    const total = realCount + botCount;
-    const traitorIdx = Math.floor(Math.random() * realCount);
-
-    for (let i = 0; i < realCount; i++) {
-      players.push(makePlayer(`p${i + 1}`, `P${i + 1}`, false, i === traitorIdx, i, total));
-    }
-    for (let b = 0; b < botCount; b++) {
-      players.push(makePlayer(`b${b + 1}`, `BOT ${b + 1}`, true, false, realCount + b, total));
-    }
-
-    activePlayerIndex = 0;
-    modeBadge.textContent = 'FRIENDS';
-    strikeBtn.textContent = 'FIRE';
-    hostScreen.classList.add('hidden');
-    showRoleReveal(0);
+  // --- WEBSOCKET MULTIPLAYER CLIENT ---
+  function getDefaultCallsign() {
+    const input = document.getElementById('mpPlayerName');
+    const typed = input ? input.value.trim() : '';
+    if (typed) return typed;
+    const p = window.HuntStorage ? HuntStorage.getSafeProfile() : null;
+    return p ? p.name : 'Player';
   }
 
-  function showRoleReveal(index) {
-    state = 'ROLE_REVEAL';
-    revealQueueIndex = index;
-    const p = players[index];
-    document.getElementById('handoffLabel').textContent = 'PASS DEVICE';
-    document.getElementById('handoffPlayer').textContent = p.label;
-    document.getElementById('handoffPrompt').textContent = 'Keep the screen private before revealing your role.';
-    document.getElementById('roleCard').classList.add('hidden');
-    document.getElementById('revealRoleBtn').classList.remove('hidden');
-    document.getElementById('nextRoleBtn').classList.add('hidden');
+  function showFriendsError(msg) {
+    const el = document.getElementById('friendsError');
+    if (!el) return;
+    el.textContent = msg || '';
+    el.classList.toggle('hidden', !msg);
+  }
+
+  function showRoomError(msg) {
+    const el = document.getElementById('roomError');
+    if (!el) return;
+    el.textContent = msg || '';
+    el.classList.toggle('hidden', !msg);
+  }
+
+  function sendWs(payload) {
+    if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
+      mp.ws.send(JSON.stringify(payload));
+      return true;
+    }
+    return false;
+  }
+
+  function ensureSocket(onReady) {
+    if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
+      if (onReady) onReady();
+      return;
+    }
+    if (mp.ws && mp.ws.readyState === WebSocket.CONNECTING) {
+      mp.pendingAction = onReady || null;
+      return;
+    }
+    mp.pendingAction = onReady || null;
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${window.location.host}`);
+    mp.ws = ws;
+
+    ws.onopen = () => {
+      if (mp.pendingAction) {
+        const fn = mp.pendingAction;
+        mp.pendingAction = null;
+        fn();
+      }
+    };
+
+    ws.onmessage = (evt) => {
+      let msg;
+      try { msg = JSON.parse(evt.data); } catch { return; }
+      handleServerMessage(msg);
+    };
+
+    ws.onclose = () => {
+      mp.ws = null;
+      if (mode === 'FRIENDS' && state === 'PLAYING') {
+        triggerAlert('DISCONNECTED FROM SERVER');
+      }
+    };
+
+    ws.onerror = () => {
+      showFriendsError('Unable to reach multiplayer server.');
+    };
+  }
+
+  function renderOpenRooms(list) {
+    const container = document.getElementById('openRoomsList');
+    if (!container) return;
+    container.innerHTML = '';
+    if (!list || list.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'task-item slot-empty';
+      empty.innerHTML = '<span>No open rooms yet — create one or enter a code</span>';
+      container.appendChild(empty);
+      return;
+    }
+    list.forEach(r => {
+      const row = document.createElement('button');
+      row.className = 'task-item';
+      const timeLabel = r.timeLimit > 0 ? `${r.timeLimit}s` : '∞';
+      row.innerHTML = `
+        <span><strong>${r.code}</strong> · Host: ${r.hostName} (${timeLabel})</span>
+        <span class="task-reward">${r.playerCount}/${r.maxPlayers} JOIN</span>
+      `;
+      row.onclick = () => joinRoomByCode(r.code);
+      container.appendChild(row);
+    });
+  }
+
+  function renderRoomScreen() {
+    const room = mp.room;
+    if (!room) return;
+    const isHost = room.hostId === mp.clientId;
+    document.getElementById('roomCodeDisplay').textContent = room.code;
+    document.getElementById('roomSubtitle').textContent =
+      `WAITING ROOM · ${room.members.length}/${room.config.maxPlayers} JOINED`;
+    const timeText = room.config.timeLimit > 0 ? `${room.config.timeLimit}s` : 'Unlimited';
+    document.getElementById('roomMetaInfo').textContent =
+      `${room.config.maxPlayers} Slots · ${room.config.aiBots} Bots · ${timeText} · ${room.config.skills ? 'Skills On' : 'No Skills'}`;
+
+    const listEl = document.getElementById('roomPlayersList');
+    listEl.innerHTML = '';
+    room.members.forEach(m => {
+      const isMe = m.id === mp.clientId;
+      const row = document.createElement('div');
+      row.className = `task-item ${isMe ? 'active-prof' : ''}`;
+      const tags = [
+        m.isHost ? '<span class="host-tag">HOST</span>' : '',
+        isMe ? '<span class="task-reward">YOU</span>' : ''
+      ].filter(Boolean).join(' ');
+      row.innerHTML = `<span>${m.name}</span><span>${tags}</span>`;
+      listEl.appendChild(row);
+    });
+
+    for (let i = room.members.length; i < room.config.maxPlayers; i++) {
+      const slot = document.createElement('div');
+      slot.className = 'task-item slot-empty';
+      slot.innerHTML = `<span>Waiting for player ${i + 1}...</span><span class="task-reward">OPEN</span>`;
+      listEl.appendChild(slot);
+    }
+
+    const startBtn = document.getElementById('startRoomMatchBtn');
+    const waitHint = document.getElementById('waitingHostHint');
+    startBtn.classList.toggle('hidden', !isHost);
+    waitHint.classList.toggle('hidden', isHost);
+    if (isHost) {
+      startBtn.disabled = room.members.length < 2;
+      startBtn.textContent = room.members.length < 2
+        ? 'NEED AT LEAST 2 PLAYERS'
+        : `START MATCH (${room.members.length} PLAYERS)`;
+    }
+  }
+
+  function updateMyRoleUI() {
+    if (mode !== 'FRIENDS') {
+      myRoleBadge.classList.add('hidden');
+      return;
+    }
+    const isTraitor = mp.myRole === 'TRAITOR';
+    myRoleBadge.textContent = mp.myRole;
+    myRoleBadge.classList.remove('hidden');
+    myRoleBadge.classList.toggle('traitor', isTraitor);
+  }
+
+  function showMySecretRoleCard(role) {
+    const isTraitor = role === 'TRAITOR';
+    document.getElementById('roleTitle').textContent = role;
+    document.getElementById('roleTitle').style.color = isTraitor ? '#e06c75' : '#64ffda';
+    document.getElementById('roleDesc').textContent = isTraitor
+      ? 'Eliminate Survivors without getting caught. Use F for 5s Fake Survivor mask.'
+      : 'Spot the nervous crimson heartbeat ring. Use M to Manipulate nearby suspects.';
     roleScreen.classList.remove('hidden');
+    clearTimeout(mp.roleBannerTimer);
+    mp.roleBannerTimer = setTimeout(() => {
+      roleScreen.classList.add('hidden');
+    }, 3200);
+  }
+
+  function handleServerMessage(msg) {
+    if (msg.type === 'welcome') {
+      mp.clientId = msg.clientId;
+      return;
+    }
+    if (msg.type === 'room:list') {
+      renderOpenRooms(msg.rooms);
+      return;
+    }
+    if (msg.type === 'room:error') {
+      showFriendsError(msg.error);
+      showRoomError(msg.error);
+      return;
+    }
+    if (msg.type === 'room:joined') {
+      mp.clientId = msg.youId;
+      mp.room = msg.room;
+      showFriendsError('');
+      showRoomError('');
+      hostScreen.classList.add('hidden');
+      roomScreen.classList.remove('hidden');
+      renderRoomScreen();
+      return;
+    }
+    if (msg.type === 'room:update') {
+      mp.room = msg.room;
+      if (msg.backToLobby) {
+        endScreen.classList.add('hidden');
+        roomScreen.classList.remove('hidden');
+      }
+      renderRoomScreen();
+      return;
+    }
+    if (msg.type === 'room:left') {
+      mp.room = null;
+      roomScreen.classList.add('hidden');
+      hostScreen.classList.remove('hidden');
+      sendWs({ type: 'room:list' });
+      return;
+    }
+    if (msg.type === 'match:started') {
+      mode = 'FRIENDS';
+      mp.clientId = msg.youId;
+      mp.myRole = msg.yourRole;
+      mp.skills = msg.skills;
+      mp.self = {
+        fakeSurvivorTimer: 0,
+        fakeSurvivorLeft: 1,
+        manipulateLeft: 1,
+        fireCooldown: 0
+      };
+      maxTimeLimit = msg.maxTimeLimit;
+      timeRemaining = maxTimeLimit > 0 ? maxTimeLimit : 9999;
+      safeZoneRadius = SAFEZONE_START;
+      players = [];
+      bullets = [];
+      particles = [];
+      echoes = [];
+      deathMarkers = [];
+      activePlayerIndex = 0;
+
+      roomScreen.classList.add('hidden');
+      modeBadge.textContent = `ROOM ${msg.roomCode}`;
+      strikeBtn.textContent = 'FIRE';
+      enterPlayingState();
+      updateMyRoleUI();
+      showMySecretRoleCard(msg.yourRole);
+      return;
+    }
+    if (msg.type === 'role:assigned') {
+      mp.myRole = msg.yourRole;
+      if (mp.myRole === 'TRAITOR') mp.self.fakeSurvivorLeft = 1;
+      updateMyRoleUI();
+      updateSkillIndicators();
+      triggerAlert(`YOU ARE NOW THE ${mp.myRole}`);
+      return;
+    }
+    if (msg.type === 'match:alert' || msg.type === 'match:private_notice') {
+      triggerAlert(msg.text);
+      return;
+    }
+    if (msg.type === 'match:fx') {
+      if (msg.kind === 'gunshot') {
+        spawnParticles(msg.x, msg.y, '#ffd166', 4, 110);
+        playGunshot();
+        if (msg.shooterId === mp.clientId) {
+          const w = getWeapon(loadout.weaponId);
+          screenShake = Math.max(screenShake, w.id === 'shotgun' ? 8 : 4.5);
+          vibrate(25);
+        }
+      } else if (msg.kind === 'hit') {
+        spawnParticles(msg.x, msg.y, '#e06c75', 8, 170);
+      } else if (msg.kind === 'death') {
+        spawnParticles(msg.x, msg.y, '#e06c75', 22, 230);
+        screenShake = Math.max(screenShake, 12);
+      } else if (msg.kind === 'wall') {
+        spawnParticles(msg.x, msg.y, msg.color || '#ccd6f6', 4, 110);
+      }
+      return;
+    }
+    if (msg.type === 'match:state') {
+      if (mode !== 'FRIENDS') return;
+      timeRemaining = msg.timeRemaining;
+      maxTimeLimit = msg.maxTimeLimit;
+      safeZoneRadius = msg.safeZoneRadius;
+      bullets = msg.bullets || [];
+      deathMarkers = msg.deathMarkers || [];
+      echoes = msg.echoes || [];
+      if (msg.self) mp.self = msg.self;
+
+      const prevById = new Map(players.map(pl => [pl.id, pl]));
+      players = (msg.players || []).map(sp => {
+        const prev = prevById.get(sp.id);
+        return {
+          ...sp,
+          targetX: sp.x,
+          targetY: sp.y,
+          x: prev ? prev.x : sp.x,
+          y: prev ? prev.y : sp.y,
+          angle: sp.id === mp.clientId && prev ? prev.angle : sp.angle
+        };
+      });
+      const myIdx = players.findIndex(pl => pl.id === mp.clientId);
+      activePlayerIndex = myIdx >= 0 ? myIdx : 0;
+      return;
+    }
+    if (msg.type === 'match:ended') {
+      if (msg.room) mp.room = msg.room;
+      if (window.HuntStorage) HuntStorage.completeTask('friends_match');
+      refreshHubUI();
+      const isHost = mp.room && mp.room.hostId === mp.clientId;
+      endMatch(
+        msg.eyebrow || 'RESULT',
+        msg.title || 'MATCH ENDED',
+        msg.message || '',
+        isHost ? 'RETURN TO ROOM' : 'BACK TO ROOM',
+        () => {
+          if (isHost) {
+            sendWs({ type: 'room:rematch' });
+          } else if (mp.room) {
+            roomScreen.classList.remove('hidden');
+            renderRoomScreen();
+          } else {
+            hostScreen.classList.remove('hidden');
+          }
+        }
+      );
+    }
+  }
+
+  function createMultiplayerRoom() {
+    showFriendsError('');
+    const name = getDefaultCallsign();
+    const maxPlayers = parseInt(document.getElementById('realPlayersSelect').value, 10) || 4;
+    const aiBots = parseInt(document.getElementById('aiBotsSelect').value, 10) || 0;
+    const timeLimit = parseInt(document.getElementById('matchTimeSelect').value, 10);
+    const skills = document.getElementById('skillsToggle').checked;
+
+    ensureSocket(() => {
+      sendWs({
+        type: 'room:create',
+        name,
+        loadout,
+        config: { maxPlayers, aiBots, timeLimit, skills }
+      });
+    });
+  }
+
+  function joinRoomByCode(code) {
+    showFriendsError('');
+    const cleanCode = String(code || '').trim().toUpperCase();
+    if (cleanCode.length < 4) {
+      showFriendsError('Enter a valid room code.');
+      return;
+    }
+    const name = getDefaultCallsign();
+    ensureSocket(() => {
+      sendWs({ type: 'room:join', code: cleanCode, name, loadout });
+    });
   }
 
   function enterPlayingState() {
     state = 'PLAYING';
+    clearInputs();
     startScreen.classList.add('hidden');
     hostScreen.classList.add('hidden');
-    roleScreen.classList.add('hidden');
+    roomScreen.classList.add('hidden');
+    if (mode === 'SOLO') roleScreen.classList.add('hidden');
+    pauseScreen.classList.add('hidden');
     endScreen.classList.add('hidden');
     hud.classList.remove('hidden');
-    updateTouchVisibility();
-    updateSkillButtonLabel();
+    deathBanner.classList.add('hidden');
+    deathBannerTimer = 0;
+    alertVignette.classList.remove('storm', 'flash');
+    updateControlsVisibility();
+    updateMyRoleUI();
+    updateSkillIndicators();
 
     if (!rafId) {
       lastFrameTime = performance.now();
@@ -336,10 +709,47 @@
     }
   }
 
-  function updateSkillButtonLabel() {
+  function updateSkillIndicators() {
     const active = players[activePlayerIndex];
     if (!active) return;
-    skillBtn.textContent = active.isTraitor ? 'F' : 'M';
+
+    const skillsEnabled = mode === 'SOLO' || mp.skills;
+    const isTraitor = mode === 'FRIENDS' ? mp.myRole === 'TRAITOR' : active.isTraitor;
+    const keyChar = isTraitor ? 'F' : 'M';
+    const charges = mode === 'FRIENDS'
+      ? (isTraitor ? mp.self.fakeSurvivorLeft : mp.self.manipulateLeft)
+      : (isTraitor ? active.fakeSurvivorLeft : active.manipulateLeft);
+    const fakeTimer = mode === 'FRIENDS' ? (mp.self.fakeSurvivorTimer || 0) : active.fakeSurvivorTimer;
+
+    skillBtn.textContent = keyChar;
+    skillBtn.classList.toggle('hidden', !skillsEnabled);
+    skillBtn.classList.toggle('spent', charges <= 0);
+
+    desktopSkillKey.textContent = keyChar;
+    desktopSkillName.textContent = isTraitor ? 'FAKE SURVIVOR' : (mode === 'SOLO' ? 'SCAN TRAITOR' : 'MANIPULATE');
+
+    if (!skillsEnabled) {
+      desktopSkillBtn.classList.add('hidden');
+    } else {
+      desktopSkillBtn.classList.remove('hidden');
+      if (isTraitor && fakeTimer > 0) {
+        desktopSkillState.textContent = `ACTIVE ${fakeTimer.toFixed(1)}s`;
+        desktopSkillBtn.classList.remove('spent');
+      } else if (charges > 0) {
+        desktopSkillState.textContent = `${charges} CHARGE`;
+        desktopSkillBtn.classList.remove('spent');
+      } else {
+        desktopSkillState.textContent = 'DEPLETED';
+        desktopSkillBtn.classList.add('spent');
+      }
+    }
+
+    const w = getWeapon(loadout.weaponId);
+    hudWeaponName.textContent = w.name;
+    const hpPct = clamp((active.hp / active.maxHp) * 100, 0, 100);
+    hudHpFill.style.width = `${hpPct}%`;
+    hudHpFill.style.backgroundColor = hpPct > 50 ? '#64ffda' : (hpPct > 25 ? '#ffd166' : '#e06c75');
+    hudHpText.textContent = active.alive ? `${Math.max(0, Math.ceil(active.hp))} HP` : 'SPECTATING';
   }
 
   function recordDeath(victim) {
@@ -354,38 +764,17 @@
   }
 
   function checkMatchOutcome() {
-    const aliveHumans = players.filter(p => p.alive && !p.isBot);
-
-    if (mode === 'SOLO') {
-      const player = players[0];
-      const traitor = players.find(p => p.isTraitor);
-      if (!player.alive) {
-        return endMatch('ELIMINATED', 'YOU WERE TAKEN OUT', 'Caught in the crossfire across Indore.', 'RETRY LEVEL', () => startSoloLevel(currentLevel));
-      }
-      if (!traitor || !traitor.alive) {
-        if (window.HuntStorage) HuntStorage.recordLevelWin(currentLevel);
-        refreshHubUI();
-        return endMatch('VICTORY', `LEVEL ${currentLevel} CLEAR`, 'You hunted down and eliminated the Traitor.', 'NEXT LEVEL', () => startSoloLevel(currentLevel + 1));
-      }
-      return;
+    if (mode !== 'SOLO') return;
+    const player = players[0];
+    const traitor = players.find(p => p.isTraitor);
+    if (!player.alive) {
+      return endMatch('ELIMINATED', 'YOU WERE TAKEN OUT', 'Caught in the crossfire across Indore.', 'RETRY LEVEL', () => startSoloLevel(currentLevel));
     }
-
-    if (aliveHumans.length === 0) {
-      if (window.HuntStorage) HuntStorage.completeTask('friends_match');
-      return endMatch('RESULT', 'MATCH TIED', 'No real players remain standing.', 'PLAY AGAIN', () => hostScreen.classList.remove('hidden'));
-    }
-    if (aliveHumans.length === 1) {
-      if (window.HuntStorage) HuntStorage.completeTask('friends_match');
-      return endMatch('CHAMPION', `${aliveHumans[0].label} WINS`, 'Last surviving real player in Indore.', 'PLAY AGAIN', () => hostScreen.classList.remove('hidden'));
-    }
-
-    const hasAliveTraitor = aliveHumans.some(p => p.isTraitor);
-    if (!hasAliveTraitor) {
-      players.forEach(p => { p.isTraitor = false; });
-      const next = aliveHumans[Math.floor(Math.random() * aliveHumans.length)];
-      next.isTraitor = true;
-      next.nervousTimer = 2.5;
-      triggerAlert('ROLE SHIFTED');
+    if (!traitor || !traitor.alive) {
+      if (window.HuntStorage) HuntStorage.recordLevelWin(currentLevel);
+      selectedSoloLevel = currentLevel + 1;
+      refreshHubUI();
+      return endMatch('VICTORY', `LEVEL ${currentLevel} CLEAR`, 'You hunted down and eliminated the Traitor.', 'NEXT LEVEL', () => startSoloLevel(currentLevel + 1));
     }
   }
 
@@ -395,7 +784,6 @@
 
     shooter.fireCooldown = shooter.isBot ? 0.95 : w.fireRate;
     shooter.muzzleTimer = 0.08;
-    // Only the actual Traitor gets a nervous red ring when firing
     if (shooter.isTraitor) shooter.nervousTimer = Math.max(shooter.nervousTimer, 3.2);
 
     const muzzleX = shooter.x + Math.cos(shooter.angle) * (PLAYER_RADIUS + w.barrel - 4);
@@ -424,11 +812,23 @@
 
   function performStrike() {
     if (state !== 'PLAYING') return;
-    fireGun(players[activePlayerIndex]);
+    const active = players[activePlayerIndex];
+    if (!active || !active.alive) return;
+    if (mode === 'FRIENDS') {
+      if (mp.self.fireCooldown > 0) return;
+      sendWs({ type: 'player:fire', angle: active.angle });
+      return;
+    }
+    fireGun(active);
   }
 
   function performSkill() {
-    if (state !== 'PLAYING' || (mode === 'FRIENDS' && !matchConfig.skills)) return;
+    if (state !== 'PLAYING') return;
+    if (mode === 'FRIENDS') {
+      if (!mp.skills) return;
+      sendWs({ type: 'player:skill' });
+      return;
+    }
     const actor = players[activePlayerIndex];
     if (!actor || !actor.alive) return;
 
@@ -439,38 +839,31 @@
       actor.nervousTimer = 0;
       playTone(520, 0.12, 'sine', 0.05);
       vibrate(30);
+      triggerAlert('MASK ACTIVE · 5s FAKE SURVIVOR');
     } else {
       if (actor.manipulateLeft <= 0) return;
       actor.manipulateLeft -= 1;
-
-      if (mode === 'SOLO') {
-        const traitor = players.find(p => p.alive && p.isTraitor);
-        if (traitor) {
-          const z = getZoneAt(traitor.x, traitor.y);
-          traitor.nervousTimer = 5.0;
-          triggerAlert(`SCAN: TRAITOR IN ${z.name}`);
-        }
-        return;
+      const traitor = players.find(p => p.alive && p.isTraitor);
+      if (traitor) {
+        const z = getZoneAt(traitor.x, traitor.y);
+        traitor.nervousTimer = 5.0;
+        triggerAlert(`SCAN: TRAITOR IN ${z.name}`);
       }
-
-      let target = null;
-      let minD = MANIPULATE_RANGE;
-      for (const p of players) {
-        if (p.id === actor.id || !p.alive) continue;
-        const d = dist(actor, p);
-        if (d < minD) { minD = d; target = p; }
-      }
-      if (!target) return;
-      target.nervousTimer = 4.0;
-      playTone(420, 0.1, 'triangle', 0.05);
-      vibrate(30);
     }
+    updateSkillIndicators();
   }
 
   function endMatch(eyebrow, title, message, primaryLabel, onPrimary) {
     state = 'ENDED';
+    clearInputs();
     hud.classList.add('hidden');
+    desktopHudBar.classList.add('hidden');
     touchControls.classList.add('hidden');
+    roleScreen.classList.add('hidden');
+    pauseScreen.classList.add('hidden');
+    alertVignette.classList.remove('storm', 'flash');
+    canvas.classList.remove('desktop-aim');
+
     document.getElementById('endEyebrow').textContent = eyebrow;
     document.getElementById('endTitle').textContent = title;
     document.getElementById('endMessage').textContent = message;
@@ -483,11 +876,85 @@
     endScreen.classList.remove('hidden');
   }
 
-  // --- INPUT LISTENERS (Desktop + Mobile Aim-While-Running) ---
+  function pauseGame() {
+    if (state !== 'PLAYING') return;
+    state = 'PAUSED';
+    clearInputs();
+    document.getElementById('pauseSubtitle').textContent =
+      mode === 'SOLO' ? `Solo · Level ${currentLevel}` : `Play With Friends · ${players.filter(p => p.alive).length} Alive`;
+    pauseScreen.classList.remove('hidden');
+    updateControlsVisibility();
+  }
+
+  function resumeGame() {
+    if (state !== 'PAUSED') return;
+    pauseScreen.classList.add('hidden');
+    state = 'PLAYING';
+    lastFrameTime = performance.now();
+    updateControlsVisibility();
+  }
+
+  // --- INPUT LISTENERS (Desktop Mouse Aim + Keyboard + Mobile Dual-Touch) ---
+  function updateAimFromMouse() {
+    const active = players[activePlayerIndex];
+    if (!active || !active.alive) return;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    active.angle = Math.atan2(mouse.y - h / 2, mouse.x - w / 2);
+  }
+
+  canvas.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    mouse.x = e.clientX - rect.left;
+    mouse.y = e.clientY - rect.top;
+    mouse.overCanvas = true;
+    if (!isTouchMode()) {
+      mouse.active = true;
+      if (state === 'PLAYING') updateAimFromMouse();
+    }
+  });
+
+  canvas.addEventListener('mouseleave', () => {
+    mouse.overCanvas = false;
+    mouse.down = false;
+  });
+
+  canvas.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || state !== 'PLAYING' || isTouchMode()) return;
+    const rect = canvas.getBoundingClientRect();
+    mouse.x = e.clientX - rect.left;
+    mouse.y = e.clientY - rect.top;
+    mouse.active = true;
+    mouse.overCanvas = true;
+    mouse.down = true;
+    updateAimFromMouse();
+    performStrike();
+  });
+
+  window.addEventListener('mouseup', () => {
+    mouse.down = false;
+  });
+
+  window.addEventListener('blur', clearInputs);
+
   window.addEventListener('keydown', (e) => {
+    const tag = (e.target && e.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
     const k = e.key.toLowerCase();
     keys[k] = true;
+
+    if (e.key === 'Escape') {
+      if (state === 'PLAYING') { pauseGame(); return; }
+      if (state === 'PAUSED' && settingsScreen.classList.contains('hidden')) { resumeGame(); return; }
+    }
+
     if (state !== 'PLAYING') return;
+    if (!roleScreen.classList.contains('hidden') && (e.code === 'Space' || e.key === 'Enter')) {
+      e.preventDefault();
+      roleScreen.classList.add('hidden');
+      return;
+    }
     if (e.code === 'Space') { e.preventDefault(); performStrike(); }
     if (k === 'm' || k === 'f') performSkill();
   });
@@ -496,9 +963,11 @@
     keys[e.key.toLowerCase()] = false;
   });
 
+  // Mobile Left Virtual Joystick
   joystickZone.addEventListener('touchstart', (e) => {
     const t = e.changedTouches[0];
     const rect = joystickZone.getBoundingClientRect();
+    mouse.active = false;
     joystick.active = true;
     joystick.id = t.identifier;
     joystick.originX = rect.left + rect.width / 2;
@@ -518,6 +987,7 @@
 
   function resetJoystick() {
     joystick.active = false;
+    joystick.id = null;
     joystick.dx = 0;
     joystick.dy = 0;
     joystickThumb.style.transform = 'translate(-50%, -50%)';
@@ -539,9 +1009,43 @@
     joystickThumb.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
   }
 
+  // Mobile Aiming: drag on FIRE button OR drag anywhere on the canvas
   let aimTouchId = null;
   let aimStartX = 0;
   let aimStartY = 0;
+  let canvasAimTouchId = null;
+
+  canvas.addEventListener('touchstart', (e) => {
+    if (state !== 'PLAYING') return;
+    for (const t of e.changedTouches) {
+      if (canvasAimTouchId === null) {
+        canvasAimTouchId = t.identifier;
+        const active = players[activePlayerIndex];
+        if (active) {
+          active.angle = Math.atan2(t.clientY - window.innerHeight / 2, t.clientX - window.innerWidth / 2);
+        }
+      }
+    }
+  }, { passive: true });
+
+  canvas.addEventListener('touchmove', (e) => {
+    if (state !== 'PLAYING' || canvasAimTouchId === null) return;
+    for (const t of e.changedTouches) {
+      if (t.identifier === canvasAimTouchId) {
+        e.preventDefault();
+        const active = players[activePlayerIndex];
+        if (active) {
+          active.angle = Math.atan2(t.clientY - window.innerHeight / 2, t.clientX - window.innerWidth / 2);
+        }
+      }
+    }
+  }, { passive: false });
+
+  canvas.addEventListener('touchend', (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === canvasAimTouchId) canvasAimTouchId = null;
+    }
+  });
 
   strikeBtn.addEventListener('touchstart', (e) => {
     e.preventDefault();
@@ -573,6 +1077,7 @@
   });
 
   skillBtn.addEventListener('click', performSkill);
+  desktopSkillBtn.addEventListener('click', performSkill);
 
   // --- UPDATE LOOP ---
   function update(dt) {
@@ -581,29 +1086,107 @@
     matchElapsed += dt;
     screenShake = Math.max(0, screenShake - dt * 28);
 
-    if (maxTimeLimit > 0) {
-      timeRemaining = Math.max(0, timeRemaining - dt);
-      const progress = 1 - timeRemaining / maxTimeLimit;
-      safeZoneRadius = 1150 - (1150 - safeZoneTarget) * progress;
-      timerDisplay.textContent = formatTime(timeRemaining);
-      timerDisplay.classList.toggle('low', timeRemaining <= 15);
-
-      if (timeRemaining <= 0) {
-        return endMatch('TIME UP', 'THE TRAITOR ESCAPED', 'Time ran out across Indore.', 'RETRY', () => {
-          if (mode === 'SOLO') startSoloLevel(currentLevel);
-          else hostScreen.classList.remove('hidden');
-        });
-      }
-    } else {
-      timerDisplay.textContent = '∞';
-    }
-
     if (deathBannerTimer > 0) {
       deathBannerTimer -= dt;
       if (deathBannerTimer <= 0) deathBanner.classList.add('hidden');
     }
 
     const active = players[activePlayerIndex];
+
+    // Online Multiplayer Client Update (server owns simulation; client renders & sends input)
+    if (mode === 'FRIENDS') {
+      if (maxTimeLimit > 0) {
+        timerDisplay.textContent = formatTime(timeRemaining);
+        timerDisplay.classList.toggle('low', timeRemaining <= 15);
+      } else {
+        timerDisplay.textContent = '∞';
+        timerDisplay.classList.remove('low');
+      }
+
+      if (active && active.alive) {
+        let mx = joystick.dx;
+        let my = joystick.dy;
+        if (keys['w'] || keys['arrowup']) my -= 1;
+        if (keys['s'] || keys['arrowdown']) my += 1;
+        if (keys['a'] || keys['arrowleft']) mx -= 1;
+        if (keys['d'] || keys['arrowright']) mx += 1;
+        const mlen = Math.hypot(mx, my);
+        const normDx = mlen > 0.05 ? mx / Math.max(mlen, 1) : 0;
+        const normDy = mlen > 0.05 ? my / Math.max(mlen, 1) : 0;
+
+        if (mlen > 0.05 && !mouse.active && aimTouchId === null && canvasAimTouchId === null) {
+          active.angle = Math.atan2(normDy, normDx);
+        }
+        if (mouse.active && !isTouchMode()) {
+          updateAimFromMouse();
+          if (mouse.down && mp.self.fireCooldown <= 0) {
+            performStrike();
+          }
+        }
+
+        const now = performance.now();
+        const changed = Math.abs(normDx - mp.lastSentDx) > 0.03 ||
+          Math.abs(normDy - mp.lastSentDy) > 0.03 ||
+          Math.abs(active.angle - mp.lastSentAngle) > 0.04;
+        if (changed || now - mp.lastInputAt > 60) {
+          mp.lastInputAt = now;
+          mp.lastSentDx = normDx;
+          mp.lastSentDy = normDy;
+          mp.lastSentAngle = active.angle;
+          sendWs({ type: 'player:input', dx: normDx, dy: normDy, angle: active.angle });
+        }
+
+        const z = getZoneAt(active.x, active.y);
+        zoneBadge.textContent = z.name;
+        const dCenter = Math.hypot(active.x - WORLD_SIZE / 2, active.y - WORLD_SIZE / 2);
+        alertVignette.classList.toggle('storm', dCenter >= safeZoneRadius - PLAYER_RADIUS - 14);
+      }
+
+      const lerpRate = Math.min(1, dt * 18);
+      for (const p of players) {
+        if (typeof p.targetX === 'number') {
+          p.x += (p.targetX - p.x) * lerpRate;
+          p.y += (p.targetY - p.y) * lerpRate;
+        }
+      }
+
+      particles = particles.filter(pt => {
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        pt.life -= dt;
+        return pt.life > 0;
+      });
+
+      const aliveCount = players.filter(p => p.alive).length;
+      aliveDisplay.textContent = `${aliveCount} ALIVE`;
+
+      if (active) {
+        const w = getWeapon(loadout.weaponId);
+        const targetInRange = active.alive && players.some(p => p.alive && p.id !== active.id && dist(active, p) < w.range);
+        strikeBtn.classList.toggle('ready', targetInRange);
+        updateSkillIndicators();
+      }
+      return;
+    }
+
+    // Solo Mode Local Simulation
+    if (maxTimeLimit > 0) {
+      timeRemaining = Math.max(0, timeRemaining - dt);
+      const progress = 1 - timeRemaining / maxTimeLimit;
+      safeZoneRadius = SAFEZONE_START - (SAFEZONE_START - safeZoneTarget) * progress;
+      timerDisplay.textContent = formatTime(timeRemaining);
+      timerDisplay.classList.toggle('low', timeRemaining <= 15);
+
+      if (timeRemaining <= 0) {
+        return endMatch('TIME UP', 'THE TRAITOR ESCAPED', 'Time ran out across Indore.', 'RETRY', () => {
+          startSoloLevel(currentLevel);
+        });
+      }
+    } else {
+      timerDisplay.textContent = '∞';
+      timerDisplay.classList.remove('low');
+    }
+
     if (active && active.alive) {
       let mx = joystick.dx;
       let my = joystick.dy;
@@ -616,14 +1199,28 @@
         const vx = (mx / Math.max(mlen, 1)) * PLAYER_SPEED * dt;
         const vy = (my / Math.max(mlen, 1)) * PLAYER_SPEED * dt;
         moveWithCollisions(active, vx, vy);
-        if (aimTouchId === null) active.angle = Math.atan2(vy, vx);
+        if (!mouse.active && aimTouchId === null && canvasAimTouchId === null) {
+          active.angle = Math.atan2(vy, vx);
+        }
       }
+
+      if (mouse.active && !isTouchMode()) {
+        updateAimFromMouse();
+        if (mouse.down && active.fireCooldown <= 0) {
+          performStrike();
+        }
+      }
+
       const z = getZoneAt(active.x, active.y);
       zoneBadge.textContent = z.name;
+
+      const dCenter = Math.hypot(active.x - WORLD_SIZE / 2, active.y - WORLD_SIZE / 2);
+      alertVignette.classList.toggle('storm', dCenter >= safeZoneRadius - PLAYER_RADIUS - 14);
     }
 
     for (const p of players) {
       if (!p.alive) continue;
+      enforceSafeZone(p);
       p.fireCooldown = Math.max(0, p.fireCooldown - dt);
       p.muzzleTimer = Math.max(0, p.muzzleTimer - dt);
       p.hitFlash = Math.max(0, p.hitFlash - dt);
@@ -640,10 +1237,11 @@
 
       if (p.isBot) {
         p.aiWait -= dt;
+        const dToCenter = Math.hypot(p.x - WORLD_SIZE / 2, p.y - WORLD_SIZE / 2);
         const dToTarget = Math.hypot(p.aiTarget.x - p.x, p.aiTarget.y - p.y);
-        if (dToTarget < 24 || p.aiWait <= 0) {
+        if (dToCenter > safeZoneRadius - 40 || dToTarget < 24 || p.aiWait <= 0) {
           const angle = Math.random() * Math.PI * 2;
-          const r = Math.random() * Math.min(safeZoneRadius - 60, 680);
+          const r = Math.random() * Math.min(Math.max(safeZoneRadius - 80, 100), 680);
           p.aiTarget = {
             x: WORLD_SIZE / 2 + Math.cos(angle) * r,
             y: WORLD_SIZE / 2 + Math.sin(angle) * r
@@ -655,7 +1253,6 @@
         moveWithCollisions(p, ax * BOT_SPEED * dt, ay * BOT_SPEED * dt);
         p.angle = Math.atan2(ay, ax);
 
-        // 10-second grace period before AI Traitor opens fire
         if (p.isTraitor && matchElapsed > 10 && p.fireCooldown <= 0) {
           const target = players.find(o => o.alive && o.id !== p.id && dist(p, o) < 320);
           if (target) {
@@ -673,6 +1270,11 @@
       b.life -= dt;
 
       if (b.life <= 0 || b.x < 40 || b.x > WORLD_SIZE - 40 || b.y < 40 || b.y > WORLD_SIZE - 40) continue;
+
+      if (Math.hypot(b.x - WORLD_SIZE / 2, b.y - WORLD_SIZE / 2) >= safeZoneRadius) {
+        spawnParticles(b.x, b.y, '#e06c75', 3, 90);
+        continue;
+      }
 
       if (collidesObstacle(b.x, b.y, 3)) {
         spawnParticles(b.x, b.y, '#ccd6f6', 4, 120);
@@ -724,16 +1326,19 @@
       const w = getWeapon(loadout.weaponId);
       const targetInRange = players.some(p => p.alive && p.id !== active.id && dist(active, p) < w.range);
       strikeBtn.classList.toggle('ready', targetInRange);
+      updateSkillIndicators();
     }
   }
 
   // --- UPGRADED TACTICAL OPERATOR ---
   function drawCharacter(p, isActive) {
-    const w = isActive ? getWeapon(loadout.weaponId) : WEAPONS[1];
-    const armorFill = p.hitFlash > 0 ? '#e06c75' : (isActive ? loadout.armorColor : '#26364f');
-    const visorFill = p.isTraitor && p.nervousTimer > 0 && p.fakeSurvivorTimer <= 0
+    const w = getWeapon(p.weaponId || (isActive ? loadout.weaponId : 'rifle'));
+    const baseArmor = p.armorColor || (isActive ? loadout.armorColor : '#26364f');
+    const armorFill = p.hitFlash > 0 ? '#e06c75' : baseArmor;
+    const isNervous = mode === 'FRIENDS' ? Boolean(p.isNervous) : (p.isTraitor && p.nervousTimer > 0 && p.fakeSurvivorTimer <= 0);
+    const visorFill = isNervous
       ? '#e06c75'
-      : (isActive ? loadout.visorColor : p.visorColor);
+      : (p.visorColor || (isActive ? loadout.visorColor : '#8892b0'));
     const stride = Math.sin(p.pulsePhase * 2.2) * 3.5;
 
     ctx.save();
@@ -813,12 +1418,13 @@
 
     if (isActive) {
       const tip = 19 + (w.barrel - 8);
+      const sightLen = Math.min(w.range - 20, 220);
       ctx.strokeStyle = 'rgba(100, 255, 218, 0.34)';
       ctx.lineWidth = 1.2;
       ctx.setLineDash([6, 6]);
       ctx.beginPath();
       ctx.moveTo(tip, 4.5);
-      ctx.lineTo(tip + 135, 4.5);
+      ctx.lineTo(tip + sightLen, 4.5);
       ctx.stroke();
       ctx.setLineDash([]);
     }
@@ -848,6 +1454,40 @@
     ctx.restore();
   }
 
+  function drawDesktopReticle(camX, camY) {
+    if (state !== 'PLAYING' || !mouse.active || !mouse.overCanvas || isTouchMode()) return;
+    const active = players[activePlayerIndex];
+    if (!active || !active.alive) return;
+
+    const worldX = camX + mouse.x;
+    const worldY = camY + mouse.y;
+    const onTarget = players.some(p => p.alive && p.id !== active.id && Math.hypot(p.x - worldX, p.y - worldY) <= PLAYER_RADIUS + 14);
+    const recoilGap = active.fireCooldown > 0 ? 11 : 7;
+    const color = onTarget ? '#e06c75' : '#64ffda';
+
+    ctx.save();
+    ctx.translate(mouse.x, mouse.y);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.6;
+
+    ctx.beginPath();
+    ctx.arc(0, 0, recoilGap + 5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      ctx.beginPath();
+      ctx.moveTo(dx * (recoilGap - 1), dy * (recoilGap - 1));
+      ctx.lineTo(dx * (recoilGap + 9), dy * (recoilGap + 9));
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   // --- MAP RENDERER ---
   function draw() {
     const w = window.innerWidth;
@@ -858,8 +1498,10 @@
     const active = players[activePlayerIndex] || { x: WORLD_SIZE / 2, y: WORLD_SIZE / 2 };
     const sx = (Math.random() - 0.5) * screenShake;
     const sy = (Math.random() - 0.5) * screenShake;
-    const camX = active.x - w / 2 + sx;
-    const camY = active.y - h / 2 + sy;
+    const baseCamX = active.x - w / 2;
+    const baseCamY = active.y - h / 2;
+    const camX = baseCamX + sx;
+    const camY = baseCamY + sy;
 
     ctx.save();
     ctx.translate(-camX, -camY);
@@ -1007,13 +1649,11 @@
       ctx.lineWidth = 1;
       ctx.strokeRect(o.x + 14, o.y + 14, o.w - 28, o.h - 28);
 
-      // AC unit
       ctx.fillStyle = '#253958';
       ctx.fillRect(o.x + 20, o.y + 18, 22, 16);
       ctx.strokeStyle = 'rgba(204, 214, 246, 0.28)';
       ctx.strokeRect(o.x + 20, o.y + 18, 22, 16);
 
-      // Water tank
       if (o.w > 100 && o.h > 80) {
         ctx.fillStyle = '#1f3352';
         ctx.beginPath(); ctx.arc(o.x + o.w - 28, o.y + 28, 11, 0, Math.PI * 2); ctx.fill();
@@ -1021,7 +1661,6 @@
         ctx.stroke();
       }
 
-      // Skylight
       if (o.w >= 140) {
         ctx.fillStyle = 'rgba(100, 255, 218, 0.08)';
         ctx.strokeStyle = 'rgba(100, 255, 218, 0.28)';
@@ -1030,9 +1669,18 @@
       }
     }
 
-    ctx.strokeStyle = 'rgba(204, 214, 246, 0.45)';
-    ctx.lineWidth = 3;
-    ctx.setLineDash([12, 8]);
+    // Locked Region Outside Boundary
+    ctx.save();
+    ctx.fillStyle = 'rgba(4, 10, 22, 0.52)';
+    ctx.beginPath();
+    ctx.rect(0, 0, WORLD_SIZE, WORLD_SIZE);
+    ctx.arc(WORLD_SIZE / 2, WORLD_SIZE / 2, safeZoneRadius, 0, Math.PI * 2, true);
+    ctx.fill('evenodd');
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(224, 108, 117, 0.72)';
+    ctx.lineWidth = 3.5;
+    ctx.setLineDash([14, 8]);
     ctx.beginPath();
     ctx.arc(WORLD_SIZE / 2, WORLD_SIZE / 2, safeZoneRadius, 0, Math.PI * 2);
     ctx.stroke();
@@ -1078,7 +1726,7 @@
     for (const p of players) {
       if (!p.alive) continue;
       const isActive = p.id === active.id;
-      const isNervous = p.nervousTimer > 0 && p.fakeSurvivorTimer <= 0;
+      const isNervous = mode === 'FRIENDS' ? Boolean(p.isNervous) : (p.nervousTimer > 0 && p.fakeSurvivorTimer <= 0);
       const ringProgress = (p.pulsePhase % (Math.PI * 2)) / (Math.PI * 2);
       const ringR = PLAYER_RADIUS + ringProgress * (isNervous ? 64 : 46);
       const ringAlpha = (1 - ringProgress) * (settings.contrast ? 0.9 : 0.55);
@@ -1091,11 +1739,12 @@
       ctx.arc(p.x, p.y, ringR, 0, Math.PI * 2);
       ctx.stroke();
 
-      if (p.fakeSurvivorTimer > 0 && isActive) {
+      const fakeRem = mode === 'FRIENDS' ? (isActive ? (mp.self.fakeSurvivorTimer || 0) : 0) : p.fakeSurvivorTimer;
+      if (fakeRem > 0 && isActive) {
         ctx.strokeStyle = '#64ffda';
         ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, PLAYER_RADIUS + 8, -Math.PI / 2, -Math.PI / 2 + (p.fakeSurvivorTimer / 5) * Math.PI * 2);
+        ctx.arc(p.x, p.y, PLAYER_RADIUS + 8, -Math.PI / 2, -Math.PI / 2 + (fakeRem / 5) * Math.PI * 2);
         ctx.stroke();
       }
 
@@ -1119,13 +1768,17 @@
     ctx.textAlign = 'left';
     ctx.restore();
 
-    if (state === 'PLAYING') drawMinimap(w);
+    if (state === 'PLAYING' || state === 'PAUSED') {
+      drawMinimap(w);
+      drawDesktopReticle(baseCamX, baseCamY);
+    }
   }
 
   function drawMinimap(screenW) {
-    const r = Math.min(54, screenW * 0.14);
-    const cx = screenW - r - 16;
-    const cy = r + 68;
+    const hudH = hud ? hud.getBoundingClientRect().height : 56;
+    const r = clamp(screenW * 0.11, 40, 56);
+    const cx = screenW - r - 14;
+    const cy = r + hudH + 8;
     const scale = (r * 2) / WORLD_SIZE;
 
     ctx.save();
@@ -1226,7 +1879,6 @@
     c.fillStyle = 'rgba(255,255,255,.2)'; rr(c, -20, -8, L - 18, 2, 1); c.fill();
   }
 
-  // Draws a standing operator. Origin = centre of the feet, units ~px, height ~345.
   function drawOperator(c, ch, armor, visor, weaponId, t) {
     const bob = Math.sin(t * 1.9) * 1.6;
     const dark = shade(armor, -40), lite = shade(armor, 38);
@@ -1236,7 +1888,6 @@
     c.fillStyle = 'rgba(0,0,0,.5)';
     c.beginPath(); c.ellipse(0, 3, 62, 10, 0, 0, Math.PI * 2); c.fill();
 
-    // Legs, knee pads, boots
     for (const s of [-1, 1]) {
       const x = s < 0 ? -30 : 2;
       c.fillStyle = lin(c, x, 0, x + 28, 0, [[0, shade(ch.pants, 24)], [1, shade(ch.pants, -14)]]);
@@ -1253,7 +1904,6 @@
     c.save();
     c.translate(0, bob);
 
-    // Torso + plate carrier
     c.fillStyle = lin(c, -46, 0, 46, 0, [[0, shade(ch.pants, 12)], [0.5, shade(ch.pants, 34)], [1, shade(ch.pants, 4)]]);
     c.beginPath(); c.moveTo(-46, -262); c.quadraticCurveTo(0, -278, 46, -262); c.lineTo(34, -160); c.lineTo(-34, -160); c.closePath(); c.fill();
 
@@ -1269,7 +1919,6 @@
       c.strokeStyle = 'rgba(255,255,255,.2)'; c.lineWidth = 1; c.stroke();
     }
 
-    // Weapon, arms, gloves
     const front = weaponId === 'pistol' ? [14, -196] : [38, -192];
     const rear = [-8, -190];
     c.save(); c.translate(-6, -196); c.rotate(0.12); drawWeaponArt(c, weaponId, visor); c.restore();
@@ -1293,7 +1942,6 @@
       c.beginPath(); c.arc(s * 46, -256, 15, 0, Math.PI * 2); c.fill(); c.stroke();
     }
 
-    // Neck + head
     c.fillStyle = shade(ch.skin, -34); rr(c, -9, -294, 18, 20, 5); c.fill();
     if (ch.style === 'hood') {
       c.fillStyle = lin(c, -30, 0, 30, 0, [[0, shade(ch.pants, 10)], [1, shade(ch.pants, -6)]]);
@@ -1311,7 +1959,6 @@
     c.beginPath(); c.moveTo(-7, -283); c.quadraticCurveTo(0, -280, 7, -283); c.stroke();
     c.beginPath(); c.moveTo(0, -300); c.lineTo(-2, -291); c.lineTo(2, -290); c.stroke();
 
-    // Goggles / visor
     c.fillStyle = '#0b0f16'; rr(c, -23, -315, 46, 16, 7); c.fill();
     c.fillStyle = lin(c, -20, 0, 20, 0, [[0, visor], [1, shade(visor, -70)]]);
     c.shadowColor = visor; c.shadowBlur = 14;
@@ -1319,7 +1966,6 @@
     c.shadowBlur = 0;
     c.fillStyle = 'rgba(255,255,255,.4)'; rr(c, -15, -312, 13, 3, 2); c.fill();
 
-    // Headgear
     const domeFill = lin(c, -25, -340, 25, -306, [[0, lite], [1, dark]]);
     if (ch.style === 'helmet' || ch.style === 'cap') {
       c.fillStyle = domeFill; c.strokeStyle = 'rgba(255,255,255,.3)'; c.lineWidth = 1.2;
@@ -1378,8 +2024,10 @@
     const weapon = getWeapon(loadout.weaponId);
     const labelEl = document.getElementById('equippedWeaponLabel');
     if (labelEl && labelEl.textContent !== weapon.name) labelEl.textContent = weapon.name;
-    const cap = document.querySelector('.preview-caption');
+    const charLbl = document.getElementById('equippedCharLabel');
     const txt = `${ch.name} · ${ch.tag}`;
+    if (charLbl && charLbl.textContent !== txt) charLbl.textContent = txt;
+    const cap = document.querySelector('.preview-caption');
     if (cap && cap.textContent !== txt) cap.textContent = txt;
     paintScene(pCtx, previewCanvas.width, previewCanvas.height, ch, loadout.armorColor, loadout.visorColor, loadout.weaponId, t, false);
   }
@@ -1454,20 +2102,61 @@
     });
   }
 
+  function syncSoundButtons() {
+    const icon = settings.sound ? '🔊' : '🔇';
+    const muteBtn = document.getElementById('muteBtn');
+    const hubMuteBtn = document.getElementById('hubMuteBtn');
+    if (muteBtn) muteBtn.textContent = icon;
+    if (hubMuteBtn) hubMuteBtn.textContent = icon;
+  }
+
+  function updateLevelStepper() {
+    const p = window.HuntStorage ? HuntStorage.getSafeProfile() : null;
+    const maxLvl = p ? p.unlockedLevel : 1;
+    selectedSoloLevel = clamp(selectedSoloLevel, 1, maxLvl);
+    document.getElementById('continueBadge').textContent = `LVL ${selectedSoloLevel}`;
+    document.getElementById('prevLevelBtn').disabled = selectedSoloLevel <= 1;
+    document.getElementById('nextLevelBtn').disabled = selectedSoloLevel >= maxLvl;
+  }
+
   function refreshHubUI() {
     const p = window.HuntStorage ? HuntStorage.getSafeProfile() : null;
     document.getElementById('profileName').textContent = p ? p.name : 'Guest';
     document.getElementById('avatarDot').textContent = p ? p.name[0].toUpperCase() : 'G';
-    const lvl = p ? p.unlockedLevel : 1;
-    document.getElementById('continueBadge').textContent = `LVL ${lvl}`;
     if (p && p.settings) settings = { ...settings, ...p.settings };
     if (p && p.loadout) loadout = { ...loadout, ...p.loadout };
+
+    const maxLvl = p ? p.unlockedLevel : 1;
+    selectedSoloLevel = clamp(selectedSoloLevel || maxLvl, 1, maxLvl);
+    updateLevelStepper();
+
+    document.getElementById('statWins').textContent = p ? String(p.wins) : '0';
+    document.getElementById('statXp').textContent = p ? String(p.xp) : '0';
+    document.getElementById('statMaxLvl').textContent = String(maxLvl);
+
+    const tasks = p ? p.dailyTasks : [];
+    const doneCount = tasks.filter(t => t.done).length;
+    document.getElementById('tasksSummaryLabel').textContent = `${doneCount}/3 COMPLETED`;
+
     document.getElementById('optSound').checked = settings.sound;
     document.getElementById('optVibrate').checked = settings.vibrate;
     document.getElementById('optContrast').checked = settings.contrast;
     document.getElementById('optForceTouch').checked = settings.forceTouch;
+    syncSoundButtons();
     drawCharacterPreview();
   }
+
+  document.getElementById('prevLevelBtn')?.addEventListener('click', () => {
+    selectedSoloLevel = Math.max(1, selectedSoloLevel - 1);
+    updateLevelStepper();
+  });
+
+  document.getElementById('nextLevelBtn')?.addEventListener('click', () => {
+    const p = window.HuntStorage ? HuntStorage.getSafeProfile() : null;
+    const maxLvl = p ? p.unlockedLevel : 1;
+    selectedSoloLevel = Math.min(maxLvl, selectedSoloLevel + 1);
+    updateLevelStepper();
+  });
 
   document.getElementById('armoryBtn')?.addEventListener('click', () => {
     renderArmory();
@@ -1481,13 +2170,44 @@
   });
 
   document.getElementById('soloModeBtn').addEventListener('click', () => {
-    const p = window.HuntStorage ? HuntStorage.getSafeProfile() : null;
-    startSoloLevel(p ? p.unlockedLevel : 1);
+    startSoloLevel(selectedSoloLevel);
   });
 
   document.getElementById('friendsModeBtn').addEventListener('click', () => {
     startScreen.classList.add('hidden');
+    showFriendsError('');
+    const p = window.HuntStorage ? HuntStorage.getSafeProfile() : null;
+    const nameInput = document.getElementById('mpPlayerName');
+    if (nameInput && !nameInput.value.trim()) {
+      nameInput.value = p ? p.name : 'Player';
+    }
     hostScreen.classList.remove('hidden');
+    ensureSocket(() => sendWs({ type: 'room:list' }));
+  });
+
+  document.getElementById('tabHostBtn')?.addEventListener('click', () => {
+    document.getElementById('tabHostBtn').classList.add('active');
+    document.getElementById('tabJoinBtn').classList.remove('active');
+    document.getElementById('hostTabPane').classList.remove('hidden');
+    document.getElementById('joinTabPane').classList.add('hidden');
+    showFriendsError('');
+  });
+
+  document.getElementById('tabJoinBtn')?.addEventListener('click', () => {
+    document.getElementById('tabJoinBtn').classList.add('active');
+    document.getElementById('tabHostBtn').classList.remove('active');
+    document.getElementById('joinTabPane').classList.remove('hidden');
+    document.getElementById('hostTabPane').classList.add('hidden');
+    showFriendsError('');
+    ensureSocket(() => sendWs({ type: 'room:list' }));
+  });
+
+  document.getElementById('refreshRoomsBtn')?.addEventListener('click', () => {
+    ensureSocket(() => sendWs({ type: 'room:list' }));
+  });
+
+  document.getElementById('joinCodeBtn')?.addEventListener('click', () => {
+    joinRoomByCode(document.getElementById('joinCodeInput').value);
   });
 
   document.getElementById('backFromHostBtn').addEventListener('click', () => {
@@ -1495,67 +2215,161 @@
     startScreen.classList.remove('hidden');
   });
 
-  document.getElementById('createMatchBtn').addEventListener('click', startFriendsMatch);
+  document.getElementById('createMatchBtn').addEventListener('click', createMultiplayerRoom);
 
-  document.getElementById('revealRoleBtn').addEventListener('click', () => {
-    const p = players[revealQueueIndex];
-    document.getElementById('roleTitle').textContent = p.isTraitor ? 'TRAITOR' : 'SURVIVOR';
-    document.getElementById('roleDesc').textContent = p.isTraitor
-      ? 'Hunt with your rifle. Use F for 5s Fake Survivor last chance.'
-      : 'Watch for the nervous heartbeat ring. Use M to Manipulate.';
-    document.getElementById('roleCard').classList.remove('hidden');
-    document.getElementById('revealRoleBtn').classList.add('hidden');
-    document.getElementById('nextRoleBtn').textContent =
-      revealQueueIndex + 1 < matchConfig.realPlayers ? 'NEXT PLAYER' : 'START MATCH';
-    document.getElementById('nextRoleBtn').classList.remove('hidden');
+  document.getElementById('copyRoomCodeBtn')?.addEventListener('click', async () => {
+    if (!mp.room) return;
+    try {
+      await navigator.clipboard.writeText(mp.room.code);
+      const btn = document.getElementById('copyRoomCodeBtn');
+      btn.textContent = 'COPIED';
+      setTimeout(() => { btn.textContent = 'COPY'; }, 1400);
+    } catch {}
   });
 
-  document.getElementById('nextRoleBtn').addEventListener('click', () => {
-    if (revealQueueIndex + 1 < matchConfig.realPlayers) {
-      showRoleReveal(revealQueueIndex + 1);
+  document.getElementById('startRoomMatchBtn')?.addEventListener('click', () => {
+    showRoomError('');
+    sendWs({ type: 'room:start' });
+  });
+
+  document.getElementById('leaveRoomBtn')?.addEventListener('click', () => {
+    sendWs({ type: 'room:leave' });
+    mp.room = null;
+    roomScreen.classList.add('hidden');
+    hostScreen.classList.remove('hidden');
+    ensureSocket(() => sendWs({ type: 'room:list' }));
+  });
+
+  document.getElementById('deployMatchBtn')?.addEventListener('click', () => {
+    clearTimeout(mp.roleBannerTimer);
+    roleScreen.classList.add('hidden');
+  });
+
+  function toggleSoundSetting() {
+    settings.sound = !settings.sound;
+    syncSoundButtons();
+    document.getElementById('optSound').checked = settings.sound;
+    if (window.HuntStorage) HuntStorage.updateSettings({ sound: settings.sound });
+  }
+
+  document.getElementById('muteBtn').addEventListener('click', toggleSoundSetting);
+  document.getElementById('hubMuteBtn')?.addEventListener('click', toggleSoundSetting);
+
+  document.getElementById('pauseBtn').addEventListener('click', pauseGame);
+  document.getElementById('resumeMatchBtn')?.addEventListener('click', resumeGame);
+  document.getElementById('restartMatchBtn')?.addEventListener('click', () => {
+    pauseScreen.classList.add('hidden');
+    if (mode === 'SOLO') {
+      startSoloLevel(currentLevel);
     } else {
-      enterPlayingState();
+      sendWs({ type: 'room:leave' });
+      mp.room = null;
+      hud.classList.add('hidden');
+      desktopHudBar.classList.add('hidden');
+      touchControls.classList.add('hidden');
+      state = 'MENU';
+      hostScreen.classList.remove('hidden');
     }
   });
-
-  document.getElementById('muteBtn').addEventListener('click', (e) => {
-    settings.sound = !settings.sound;
-    e.target.textContent = settings.sound ? '🔊' : '🔇';
-    if (window.HuntStorage) HuntStorage.updateSettings({ sound: settings.sound });
+  document.getElementById('pauseSettingsBtn')?.addEventListener('click', () => {
+    settingsScreen.classList.remove('hidden');
   });
-
-  document.getElementById('pauseBtn').addEventListener('click', () => {
+  document.getElementById('exitToMenuBtn')?.addEventListener('click', () => {
+    if (mode === 'FRIENDS') {
+      sendWs({ type: 'room:leave' });
+      mp.room = null;
+    }
     state = 'MENU';
+    clearInputs();
+    pauseScreen.classList.add('hidden');
+    roleScreen.classList.add('hidden');
     hud.classList.add('hidden');
+    desktopHudBar.classList.add('hidden');
     touchControls.classList.add('hidden');
+    alertVignette.classList.remove('storm', 'flash');
+    canvas.classList.remove('desktop-aim');
     startScreen.classList.remove('hidden');
-    drawCharacterPreview();
+    refreshHubUI();
   });
 
   document.getElementById('endMenuBtn').addEventListener('click', () => {
+    if (mode === 'FRIENDS') {
+      sendWs({ type: 'room:leave' });
+      mp.room = null;
+    }
     endScreen.classList.add('hidden');
     startScreen.classList.remove('hidden');
     refreshHubUI();
   });
 
-  document.getElementById('profileBtn').addEventListener('click', () => {
-    profileScreen.classList.remove('hidden');
+  // --- PROFILE MODAL WITH INLINE PIN ---
+  function renderProfileList() {
     const listEl = document.getElementById('savedProfilesList');
+    const pinBox = document.getElementById('pinPromptBox');
+    const errEl = document.getElementById('profileError');
+    pinBox.classList.add('hidden');
+    errEl.classList.add('hidden');
+    pendingUnlockProfile = null;
     listEl.innerHTML = '';
+
     if (!window.HuntStorage) return;
-    HuntStorage.listProfiles().forEach(prof => {
+    const active = HuntStorage.getSafeProfile();
+    const list = HuntStorage.listProfiles();
+
+    list.forEach(prof => {
       const btn = document.createElement('button');
-      btn.className = 'task-item';
-      btn.textContent = `${prof.name} ${prof.hasPin ? '🔒' : ''}`;
+      const isCurrent = active && active.id === prof.id;
+      btn.className = `task-item ${isCurrent ? 'active-prof' : ''}`;
+      btn.innerHTML = `<span>${prof.name} ${prof.hasPin ? '🔒' : ''}</span><span class="task-reward">${isCurrent ? 'ACTIVE' : 'SWITCH'}</span>`;
       btn.onclick = async () => {
-        const pin = prof.hasPin ? prompt(`Enter 4-digit PIN for ${prof.name}:`) || '' : '';
-        const res = await HuntStorage.unlockProfile(prof.id, pin);
-        if (!res.ok) return alert(res.error);
+        errEl.classList.add('hidden');
+        if (prof.hasPin) {
+          pendingUnlockProfile = prof;
+          document.getElementById('pinPromptLabel').textContent = `ENTER 4-DIGIT PIN FOR ${prof.name.toUpperCase()}`;
+          document.getElementById('unlockPinInput').value = '';
+          pinBox.classList.remove('hidden');
+          document.getElementById('unlockPinInput').focus();
+          return;
+        }
+        const res = await HuntStorage.unlockProfile(prof.id, '');
+        if (!res.ok) {
+          errEl.textContent = res.error;
+          errEl.classList.remove('hidden');
+          return;
+        }
+        selectedSoloLevel = res.profile.unlockedLevel;
         profileScreen.classList.add('hidden');
         refreshHubUI();
       };
       listEl.appendChild(btn);
     });
+  }
+
+  document.getElementById('profileBtn').addEventListener('click', () => {
+    renderProfileList();
+    profileScreen.classList.remove('hidden');
+  });
+
+  document.getElementById('confirmPinBtn')?.addEventListener('click', async () => {
+    if (!pendingUnlockProfile) return;
+    const errEl = document.getElementById('profileError');
+    const pin = document.getElementById('unlockPinInput').value;
+    const res = await HuntStorage.unlockProfile(pendingUnlockProfile.id, pin);
+    if (!res.ok) {
+      errEl.textContent = res.error;
+      errEl.classList.remove('hidden');
+      return;
+    }
+    pendingUnlockProfile = null;
+    selectedSoloLevel = res.profile.unlockedLevel;
+    profileScreen.classList.add('hidden');
+    refreshHubUI();
+  });
+
+  document.getElementById('cancelPinBtn')?.addEventListener('click', () => {
+    pendingUnlockProfile = null;
+    document.getElementById('pinPromptBox').classList.add('hidden');
+    document.getElementById('profileError').classList.add('hidden');
   });
 
   document.getElementById('createProfileBtn').addEventListener('click', async () => {
@@ -1571,6 +2385,7 @@
     }
     document.getElementById('newProfileName').value = '';
     document.getElementById('newProfilePin').value = '';
+    selectedSoloLevel = 1;
     profileScreen.classList.add('hidden');
     refreshHubUI();
   });
@@ -1598,6 +2413,9 @@
   });
   document.getElementById('closeTasksBtn').addEventListener('click', () => tasksScreen.classList.add('hidden'));
 
+  document.getElementById('guideBtn')?.addEventListener('click', () => guideScreen?.classList.remove('hidden'));
+  document.getElementById('closeGuideBtn')?.addEventListener('click', () => guideScreen?.classList.add('hidden'));
+
   document.getElementById('settingsBtn').addEventListener('click', () => settingsScreen.classList.remove('hidden'));
   document.getElementById('closeSettingsBtn').addEventListener('click', () => {
     settings = {
@@ -1607,18 +2425,20 @@
       forceTouch: document.getElementById('optForceTouch').checked
     };
     if (window.HuntStorage) HuntStorage.updateSettings(settings);
-    updateTouchVisibility();
+    syncSoundButtons();
+    updateControlsVisibility();
     settingsScreen.classList.add('hidden');
   });
   document.getElementById('resetDataBtn').addEventListener('click', () => {
     if (window.HuntStorage && HuntStorage.getSafeProfile()) {
       HuntStorage.deleteActiveProfile();
+      selectedSoloLevel = 1;
       refreshHubUI();
     }
     settingsScreen.classList.add('hidden');
   });
 
-  // --- FULLSCREEN + LANDSCAPE LOCK ---
+  // --- FULLSCREEN ---
   async function enterFullscreenAndLandscape() {
     try {
       const el = document.documentElement;
@@ -1626,7 +2446,7 @@
         if (el.requestFullscreen) await el.requestFullscreen();
         else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
       }
-      if (screen.orientation && screen.orientation.lock) {
+      if (screen.orientation && screen.orientation.lock && window.innerWidth <= 900) {
         await screen.orientation.lock('landscape');
       }
       resizeCanvas();
@@ -1647,8 +2467,6 @@
 
   document.getElementById('fullscreenBtn')?.addEventListener('click', toggleFullscreen);
   document.getElementById('hubFullscreenBtn')?.addEventListener('click', toggleFullscreen);
-  document.getElementById('soloModeBtn')?.addEventListener('click', enterFullscreenAndLandscape);
-  document.getElementById('createMatchBtn')?.addEventListener('click', enterFullscreenAndLandscape);
   document.addEventListener('fullscreenchange', resizeCanvas);
 
   // Boot
@@ -1662,10 +2480,9 @@
       splashScreen.classList.add('fade-out');
       setTimeout(() => splashScreen.remove(), 600);
     };
-    const splashTimer = setTimeout(dismissSplash, 2400);
+    const splashTimer = setTimeout(dismissSplash, 2000);
     splashScreen.addEventListener('click', () => {
       clearTimeout(splashTimer);
-      enterFullscreenAndLandscape();
       dismissSplash();
     });
   }

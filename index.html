@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#0a192f" />
+  <meta name="description" content="Minimalist stealth-deduction hunter game set across a ~5 km tactical map of central Indore." />
+  <meta property="og:title" content="THE HUNT — Tactical Deduction" />
+  <meta property="og:description" content="Minimalist stealth-deduction hunter game set across a ~5 km tactical map of central Indore." />
   <title>THE HUNT — Tactical Deduction</title>
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="manifest" href="manifest.json" />
@@ -37,7 +40,8 @@
     <header id="hud" class="hidden">
       <div class="hud-group">
         <div class="hud-badge" id="modeBadge">LVL 1</div>
-        <div class="hud-badge" id="zoneBadge">RAJWADA</div>
+        <div class="hud-badge zone-badge" id="zoneBadge">RAJWADA</div>
+        <div class="hud-badge role-badge hidden" id="myRoleBadge">SURVIVOR</div>
       </div>
 
       <div class="hud-center">
@@ -48,11 +52,37 @@
       <div class="hud-group">
         <button id="muteBtn" class="icon-btn" title="Toggle Sound" aria-label="Toggle Sound">🔇</button>
         <button id="fullscreenBtn" class="icon-btn" title="Toggle Fullscreen" aria-label="Toggle Fullscreen">⛶</button>
-        <button id="pauseBtn" class="icon-btn" title="Menu" aria-label="Menu">☰</button>
+        <button id="pauseBtn" class="icon-btn" title="Pause / Menu" aria-label="Pause Menu">☰</button>
       </div>
     </header>
 
-    <!-- Start / Main Hub Screen (Free Fire-Style Horizontal Lobby) -->
+    <!-- In-Game Desktop / Tablet Bottom Tactical Status Bar -->
+    <div id="desktopHudBar" class="desktop-hud-bar hidden">
+      <div class="hud-status-card">
+        <div class="hud-stat-label">HEALTH</div>
+        <div class="hud-hp-track">
+          <div class="hud-hp-fill" id="hudHpFill"></div>
+        </div>
+        <div class="hud-stat-val" id="hudHpText">100</div>
+      </div>
+
+      <div class="hud-status-card">
+        <div class="hud-stat-label" id="hudWeaponName">MK-14 RIFLE</div>
+        <div class="hud-controls-hint">
+          <span>WASD</span> Move · <span>Mouse</span> Aim · <span>Click / Space</span> Fire
+        </div>
+      </div>
+
+      <button id="desktopSkillBtn" class="hud-skill-pill" title="Activate Skill (M / F)">
+        <span class="skill-key" id="desktopSkillKey">M</span>
+        <span class="skill-info">
+          <strong id="desktopSkillName">MANIPULATE</strong>
+          <small id="desktopSkillState">1 CHARGE</small>
+        </span>
+      </button>
+    </div>
+
+    <!-- Start / Main Hub Screen -->
     <section id="startScreen" class="overlay lobby-screen">
       <nav class="hub-bar">
         <button id="profileBtn" class="profile-pill" title="Switch Local Profile">
@@ -63,19 +93,21 @@
         <div class="hub-brand">THE <span>HUNT</span></div>
 
         <div class="hub-actions">
+          <button id="guideBtn" class="icon-btn" title="Tactical Briefing" aria-label="How To Play">?</button>
+          <button id="hubMuteBtn" class="icon-btn" title="Toggle Sound" aria-label="Toggle Sound">🔇</button>
           <button id="hubFullscreenBtn" class="icon-btn" title="Fullscreen" aria-label="Fullscreen">⛶</button>
           <button id="settingsBtn" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
         </div>
       </nav>
 
       <div class="lobby-grid">
-        <!-- Left Sidebar: Armory & Daily Tasks -->
+        <!-- Left Sidebar: Operator, Armory & Daily Tasks -->
         <aside class="lobby-side left-side">
-                    <button id="characterBtn" class="side-btn">
+          <button id="characterBtn" class="side-btn">
             <span class="side-icon">🪖</span>
             <span class="side-text">
-              <strong>CHARACTER</strong>
-              <small>Choose operator</small>
+              <strong>OPERATOR</strong>
+              <small id="equippedCharLabel">VANGUARD · RECON</small>
             </span>
           </button>
 
@@ -91,23 +123,46 @@
             <span class="side-icon">✓</span>
             <span class="side-text">
               <strong>DAILY TASKS</strong>
-              <small>Reset · 24H</small>
+              <small id="tasksSummaryLabel">0/3 COMPLETED</small>
             </span>
           </button>
         </aside>
 
         <!-- Center Stage: Live Character Preview -->
         <div class="lobby-center">
-          <canvas id="characterPreview" width="300" height="400"></canvas>
-          <p class="preview-caption">INDORE · ~5 KM TACTICAL MAP</p>
+          <div class="preview-stage">
+            <canvas id="characterPreview" width="300" height="400"></canvas>
+          </div>
+          <p class="preview-caption">VANGUARD · RECON</p>
+          <p class="map-caption">CENTRAL INDORE · ~5 KM TACTICAL ARENA</p>
         </div>
 
-        <!-- Right Side: Play Buttons -->
+        <!-- Right Side: Stats & Play Buttons -->
         <aside class="lobby-side right-side">
-          <button id="soloModeBtn" class="btn btn-primary lobby-play-btn">
-            SOLO LEVELS
-            <span id="continueBadge" class="btn-sub">LVL 1</span>
-          </button>
+          <div class="stats-strip">
+            <div class="stat-box">
+              <span class="stat-num" id="statWins">0</span>
+              <span class="stat-lbl">WINS</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-num" id="statXp">0</span>
+              <span class="stat-lbl">XP</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-num" id="statMaxLvl">1</span>
+              <span class="stat-lbl">MAX LVL</span>
+            </div>
+          </div>
+
+          <div class="solo-play-wrap">
+            <button id="prevLevelBtn" class="lvl-step-btn" title="Previous Level" aria-label="Previous Level">‹</button>
+            <button id="soloModeBtn" class="btn btn-primary lobby-play-btn">
+              SOLO LEVELS
+              <span id="continueBadge" class="btn-sub">LVL 1</span>
+            </button>
+            <button id="nextLevelBtn" class="lvl-step-btn" title="Next Unlocked Level" aria-label="Next Level">›</button>
+          </div>
+
           <button id="friendsModeBtn" class="btn btn-secondary lobby-play-btn">
             PLAY WITH FRIENDS
           </button>
@@ -122,6 +177,16 @@
         <h2 class="panel-title">Player Profile</h2>
 
         <div id="savedProfilesList" class="task-list"></div>
+
+        <!-- Inline PIN Verification Box -->
+        <div id="pinPromptBox" class="pin-box hidden">
+          <p class="section-label" id="pinPromptLabel">ENTER 4-DIGIT PIN</p>
+          <div class="pin-row">
+            <input type="password" id="unlockPinInput" class="text-input" maxlength="4" inputmode="numeric" placeholder="4-digit PIN" />
+            <button id="confirmPinBtn" class="btn btn-primary" style="width:auto;">UNLOCK</button>
+            <button id="cancelPinBtn" class="btn btn-ghost" style="width:auto;">CANCEL</button>
+          </div>
+        </div>
 
         <div class="form-grid" style="grid-template-columns: 1fr;">
           <label class="field">
@@ -138,16 +203,16 @@
 
         <div class="mode-actions">
           <button id="createProfileBtn" class="btn btn-primary">CREATE & USE</button>
-          <button id="closeProfileBtn" class="btn btn-ghost">CONTINUE AS GUEST</button>
+          <button id="closeProfileBtn" class="btn btn-ghost">CLOSE</button>
         </div>
       </div>
     </section>
 
-        <!-- Character Select Modal -->
+    <!-- Character Select Modal -->
     <section id="characterScreen" class="overlay hidden">
-      <div class="panel">
+      <div class="panel panel-wide">
         <p class="eyebrow">OPERATORS · SAVED LOCALLY</p>
-        <h2 class="panel-title">Choose Character</h2>
+        <h2 class="panel-title">Choose Operator</h2>
         <div id="characterList" class="char-grid"></div>
         <div class="mode-actions" style="margin-top: 18px;">
           <button id="closeCharacterBtn" class="btn btn-primary">SELECT & SAVE</button>
@@ -157,9 +222,9 @@
 
     <!-- Armory Modal: Weapons & Character Customization -->
     <section id="armoryScreen" class="overlay hidden">
-      <div class="panel">
+      <div class="panel panel-wide">
         <p class="eyebrow">LOADOUT · SAVED LOCALLY</p>
-        <h2 class="panel-title">Weapons & Character</h2>
+        <h2 class="panel-title">Weapons & Armor</h2>
 
         <p class="section-label">SELECT WEAPON</p>
         <div id="weaponList" class="weapon-grid"></div>
@@ -183,6 +248,33 @@
         <h2 class="panel-title">Daily Tasks</h2>
         <div id="tasksList" class="task-list"></div>
         <button id="closeTasksBtn" class="btn btn-secondary">CLOSE</button>
+      </div>
+    </section>
+
+    <!-- How To Play / Tactical Briefing Modal -->
+    <section id="guideScreen" class="overlay hidden">
+      <div class="panel panel-wide">
+        <p class="eyebrow">TACTICAL BRIEFING · INDORE ARENA</p>
+        <h2 class="panel-title">How To Play</h2>
+        <div class="guide-grid">
+          <div class="guide-card">
+            <strong>HEARTBEAT RINGS</strong>
+            <p>Every player pulses a calm ring. The Traitor's ring beats faster and turns crimson when nervous or firing.</p>
+          </div>
+          <div class="guide-card">
+            <strong>HIGH-STAKES STRIKE</strong>
+            <p>Anyone can fire, but eliminating an innocent Survivor eliminates you instead. Confirm before finishing a target.</p>
+          </div>
+          <div class="guide-card">
+            <strong>SPECIAL SKILLS</strong>
+            <p>Survivor (<code>M</code>): Scans the Traitor in Solo or marks a suspect in Friends. Traitor (<code>F</code>): 5s Fake Survivor mask.</p>
+          </div>
+          <div class="guide-card">
+            <strong>CONTROLS</strong>
+            <p>Desktop: <code>WASD</code>/Arrows move, <code>Mouse</code> aims, <code>Click</code>/<code>Space</code> fires. Mobile: Left joystick move, drag/tap <code>FIRE</code>.</p>
+          </div>
+        </div>
+        <button id="closeGuideBtn" class="btn btn-primary" style="margin-top: 14px;">GOT IT</button>
       </div>
     </section>
 
@@ -210,89 +302,154 @@
         </label>
 
         <div class="mode-actions">
-          <button id="resetDataBtn" class="btn btn-ghost">RESET ACTIVE PROFILE</button>
+          <button id="resetDataBtn" class="btn btn-ghost">DELETE ACTIVE PROFILE</button>
           <button id="closeSettingsBtn" class="btn btn-secondary">SAVE & CLOSE</button>
         </div>
       </div>
     </section>
 
-    <!-- Host Match Setup Lobby -->
-    <section id="hostScreen" class="overlay hidden">
+    <!-- Pause Modal -->
+    <section id="pauseScreen" class="overlay hidden">
       <div class="panel">
-        <p class="eyebrow">HOST SETUP · PASS-AND-PLAY</p>
-        <h2 class="panel-title">Create Match</h2>
+        <p class="eyebrow">MATCH PAUSED</p>
+        <h2 class="panel-title">Tactical Menu</h2>
+        <p class="subtitle" id="pauseSubtitle">Central Indore Arena</p>
+        <div class="mode-actions">
+          <button id="resumeMatchBtn" class="btn btn-primary">RESUME MATCH</button>
+          <button id="restartMatchBtn" class="btn btn-secondary">RESTART MATCH</button>
+          <button id="pauseSettingsBtn" class="btn btn-secondary">SETTINGS</button>
+          <button id="exitToMenuBtn" class="btn btn-ghost">EXIT TO LOBBY</button>
+        </div>
+      </div>
+    </section>
 
-        <div class="form-grid">
-          <label class="field">
-            <span>Real Players (2–6)</span>
-            <select id="realPlayersSelect">
-              <option value="2">2 Players</option>
-              <option value="3">3 Players</option>
-              <option value="4" selected>4 Players</option>
-              <option value="5">5 Players</option>
-              <option value="6">6 Players</option>
-            </select>
-          </label>
+    <!-- Multiplayer Setup: Host or Join Room -->
+    <section id="hostScreen" class="overlay hidden">
+      <div class="panel panel-wide">
+        <p class="eyebrow">ONLINE MULTIPLAYER · SECRET ROLES</p>
+        <h2 class="panel-title">Play With Friends</h2>
 
-          <label class="field">
-            <span>AI Decoy Bots (0–4)</span>
-            <select id="aiBotsSelect">
-              <option value="0" selected>0 Bots</option>
-              <option value="1">1 Bot</option>
-              <option value="2">2 Bots</option>
-              <option value="3">3 Bots</option>
-              <option value="4">4 Bots</option>
-            </select>
-          </label>
-
-          <label class="field">
-            <span>Match Time Limit</span>
-            <select id="matchTimeSelect">
-              <option value="60">60s</option>
-              <option value="90" selected>90s</option>
-              <option value="120">120s</option>
-              <option value="180">180s</option>
-              <option value="0">Unlimited</option>
-            </select>
-          </label>
-
-          <label class="field">
-            <span>Turn Duration</span>
-            <select id="turnTimeSelect">
-              <option value="5" selected>5s / turn</option>
-              <option value="8">8s / turn</option>
-              <option value="10">10s / turn</option>
-            </select>
-          </label>
+        <div class="tab-row">
+          <button id="tabHostBtn" class="tab-btn active">HOST MATCH</button>
+          <button id="tabJoinBtn" class="tab-btn">JOIN MATCH</button>
         </div>
 
-        <label class="toggle-row">
-          <span>Enable Special Skills (Manipulate / 5s Fake Survivor)</span>
-          <input type="checkbox" id="skillsToggle" checked />
+        <label class="field" style="margin-bottom: 12px; text-align: left;">
+          <span>Your Callsign</span>
+          <input type="text" id="mpPlayerName" class="text-input" maxlength="14" placeholder="e.g. Raj" />
         </label>
 
+        <!-- Host Tab -->
+        <div id="hostTabPane">
+          <div class="form-grid">
+            <label class="field">
+              <span>Player Slots (2–6)</span>
+              <select id="realPlayersSelect">
+                <option value="2">2 Players</option>
+                <option value="3">3 Players</option>
+                <option value="4" selected>4 Players</option>
+                <option value="5">5 Players</option>
+                <option value="6">6 Players</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>AI Decoy Bots (0–4)</span>
+              <select id="aiBotsSelect">
+                <option value="0" selected>0 Bots</option>
+                <option value="1">1 Bot</option>
+                <option value="2">2 Bots</option>
+                <option value="3">3 Bots</option>
+                <option value="4">4 Bots</option>
+              </select>
+            </label>
+
+            <label class="field" style="grid-column: 1 / -1;">
+              <span>Match Time Limit</span>
+              <select id="matchTimeSelect">
+                <option value="60">60s</option>
+                <option value="90" selected>90s</option>
+                <option value="120">120s</option>
+                <option value="180">180s</option>
+                <option value="0">Unlimited</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="toggle-row">
+            <span>Enable Special Skills (Manipulate / 5s Fake Survivor)</span>
+            <input type="checkbox" id="skillsToggle" checked />
+          </label>
+
+          <p class="privacy-note">Traitor role is assigned secretly by the server — hidden even from the Host.</p>
+
+          <div class="mode-actions">
+            <button id="createMatchBtn" class="btn btn-primary">CREATE ROOM</button>
+          </div>
+        </div>
+
+        <!-- Join Tab -->
+        <div id="joinTabPane" class="hidden">
+          <div class="pin-row" style="margin-bottom: 12px;">
+            <input type="text" id="joinCodeInput" class="text-input code-input" maxlength="6" placeholder="ROOM CODE (e.g. IND42X)" />
+            <button id="joinCodeBtn" class="btn btn-primary" style="width: auto;">JOIN</button>
+          </div>
+
+          <div class="rooms-header">
+            <span class="section-label" style="margin: 0;">OPEN ROOMS</span>
+            <button id="refreshRoomsBtn" class="mini-link-btn">REFRESH</button>
+          </div>
+          <div id="openRoomsList" class="task-list" style="margin-top: 8px;"></div>
+        </div>
+
+        <p id="friendsError" class="error-text hidden"></p>
+
         <div class="mode-actions">
-          <button id="createMatchBtn" class="btn btn-primary">CREATE MATCH</button>
           <button id="backFromHostBtn" class="btn btn-ghost">BACK</button>
         </div>
       </div>
     </section>
 
-    <!-- Private Role Reveal Overlay -->
+    <!-- Multiplayer Waiting Room -->
+    <section id="roomScreen" class="overlay hidden">
+      <div class="panel panel-wide">
+        <p class="eyebrow" id="roomSubtitle">WAITING FOR PLAYERS</p>
+        <div class="room-code-bar">
+          <div>
+            <span class="room-code-label">ROOM CODE</span>
+            <strong id="roomCodeDisplay" class="room-code-val">------</strong>
+          </div>
+          <button id="copyRoomCodeBtn" class="btn btn-secondary" style="width: auto; padding: 9px 14px;">COPY</button>
+        </div>
+
+        <p class="subtitle" id="roomMetaInfo" style="margin-bottom: 12px;">4 Slots · 90s · Skills On</p>
+
+        <div id="roomPlayersList" class="task-list"></div>
+
+        <p class="privacy-note">Roles remain hidden on the server until launch; nobody—including the host—can see who the Traitor is.</p>
+        <p id="roomError" class="error-text hidden"></p>
+
+        <div class="mode-actions">
+          <button id="startRoomMatchBtn" class="btn btn-primary hidden">START MATCH</button>
+          <p id="waitingHostHint" class="subtitle hidden" style="margin: 4px 0;">Waiting for host to start the match...</p>
+          <button id="leaveRoomBtn" class="btn btn-ghost">LEAVE ROOM</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Private Secret Role Brief (Shown only on your own device at match start) -->
     <section id="roleScreen" class="overlay hidden">
       <div class="panel">
-        <p class="eyebrow" id="handoffLabel">PASS DEVICE</p>
-        <h2 class="panel-title" id="handoffPlayer">PLAYER 1</h2>
-        <p class="subtitle" id="handoffPrompt">Keep the screen private before revealing your role.</p>
+        <p class="eyebrow">PRIVATE BRIEFING · YOUR DEVICE ONLY</p>
+        <h2 class="panel-title">Your Secret Role</h2>
 
-        <div id="roleCard" class="role-card hidden">
+        <div id="roleCard" class="role-card">
           <span id="roleTitle">SURVIVOR</span>
-          <p id="roleDesc">Spot the Traitor's heartbeat ring. Fire wisely.</p>
+          <p id="roleDesc">Spot the Traitor's nervous heartbeat ring. Fire wisely.</p>
         </div>
 
         <div class="mode-actions">
-          <button id="revealRoleBtn" class="btn btn-primary">REVEAL ROLE</button>
-          <button id="nextRoleBtn" class="btn btn-secondary hidden">NEXT PLAYER</button>
+          <button id="deployMatchBtn" class="btn btn-primary">DEPLOY NOW</button>
         </div>
       </div>
     </section>
